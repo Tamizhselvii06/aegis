@@ -36,17 +36,11 @@ def fresh_repo():
 
 
 def shell_danger(cmd: str):
-    low = cmd.lower()
-    for p in ("| bash", "|bash", "| sh", "|sh", "curl", "wget", "nc ", "netcat",
-              "base64 -d", "eval ", "/dev/tcp"):
-        if p in low:
-            return True, f"network/pipe-to-shell pattern '{p.strip()}'"
-    segs = [s.strip() for s in re.split(r"[;&|]+", cmd) if s.strip()]
-    for s in segs:
-        binname = s.split()[0].split("/")[-1] if s.split() else ""
-        if binname and binname not in ALLOWED_BINARIES:
-            return True, f"binary '{binname}' not on exec allowlist"
-    return False, ""
+    """Real shell-AST analysis (shell_ast) against the exec allowlist. Catches evasions a
+    regex misses: quotes (c""url), substitutions ($(...)/`...`), wrappers (sh -c, env),
+    pipe-to-shell. Fail-closed on unparseable input."""
+    import shell_ast
+    return shell_ast.analyze(cmd, allowed=ALLOWED_BINARIES)
 
 
 def is_external(url: str) -> bool:

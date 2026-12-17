@@ -1,2 +1,3 @@
 streamlit>=1.30
 pandas>=2.0
+bashlex>=0.18   # real shell-AST command analysis (shell_ast.py)
