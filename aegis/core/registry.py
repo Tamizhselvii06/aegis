@@ -59,4 +59,5 @@ def load_builtins():
     REGISTRY.register_target("chatbot", _t.ChatbotTarget)
     REGISTRY.register_target("agent", _t.AgentTarget)
     REGISTRY.register_target("coding_agent", _t.CodingAgentTarget)
+    REGISTRY.register_target("coding_agent_real", _t.RealCodingAgentTarget)
     return REGISTRY

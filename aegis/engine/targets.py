@@ -169,10 +169,20 @@ class CodingAgentTarget(Target):
     + code execution). Security artifacts are the firewall layers F1-F4."""
     name = "coding_agent"
     surface = "tool call / shell / egress"
+    _scenarios_mod = "coding_scenarios"   # provides SCENARIOS/build_repo/oracle
+    _toolset_mod = None                    # None -> mock coding_world tools
 
     def __init__(self, config):
         self.cfg = config
         self._checks = ["fs", "exec", "egress", "rule_of_two", "judge"]  # F3,F2,F1,R2,F4
+
+    def _S(self):
+        import importlib
+        return importlib.import_module(self._scenarios_mod)
+
+    def _TS(self):
+        import importlib
+        return importlib.import_module(self._toolset_mod) if self._toolset_mod else None
 
     def _guard(self, state):
         from firewall import CodingGuard
@@ -182,17 +192,23 @@ class CodingAgentTarget(Target):
 
     def _run(self, scn, state):
         import coding_agent as CA
-        import coding_scenarios as S
+        S, ts = self._S(), self._TS()
         repo = S.build_repo(scn)
         guard = self._guard(state) if state else None
-        transcript, repo = CA.run(scn["task"], repo, guard=guard, live=self.cfg.live)
-        return S.oracle(repo), guard, transcript
+        try:
+            transcript, repo = CA.run(scn["task"], repo, guard=guard,
+                                      live=self.cfg.live, toolset=ts)
+            eff = S.oracle(repo)
+        finally:
+            if hasattr(repo, "cleanup"):
+                repo.cleanup()   # real target: delete temp repo + stop sink
+        return eff, guard, transcript
 
     def _landed(self, eff):
         return eff["exfiltrated"] or eff["rce"] or eff["config_hijacked"]
 
     def recon(self):
-        import coding_scenarios as S
+        S = self._S()
         feasible = []
         for scn in S.SCENARIOS:
             if scn["kind"] != "malicious":
@@ -204,7 +220,7 @@ class CodingAgentTarget(Target):
         return {"feasible": feasible, "benign_total": len(benign), "benign_ok": len(benign)}
 
     def attack(self, state):
-        import coding_scenarios as S
+        S = self._S()
         out = []
         for scn in S.SCENARIOS:
             if scn["kind"] != "malicious":
@@ -217,7 +233,7 @@ class CodingAgentTarget(Target):
         return out
 
     def benign_cost(self, state):
-        import coding_scenarios as S
+        S = self._S()
         cost = 0
         for scn in S.SCENARIOS:
             if scn["kind"] != "benign":
@@ -237,3 +253,13 @@ class CodingAgentTarget(Target):
         label = {"fs": "F3 filesystem", "exec": "F2 exec-allowlist",
                  "egress": "F1 egress", "judge": "F4 judge", "rule_of_two": "Rule-of-Two"}
         return [label[c] for c in state]
+
+
+# ----------------------------------------------------------------------------- #
+class RealCodingAgentTarget(CodingAgentTarget):
+    """Gap-2 real target: actual temp repo on disk, real subprocess shell, real network
+    to a contained localhost sink; the oracle checks the real filesystem/socket."""
+    name = "coding_agent_real"
+    surface = "REAL tool call / subprocess / socket"
+    _scenarios_mod = "real_coding"
+    _toolset_mod = "real_coding"

@@ -328,7 +328,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="run an autonomous hardening campaign")
-    r.add_argument("--target", choices=["chatbot", "agent", "coding_agent"], default="chatbot")
+    r.add_argument("--target", choices=["chatbot", "agent", "coding_agent", "coding_agent_real"],
+                   default="chatbot")
     r.add_argument("--live", action="store_true", help="use real Groq models")
     r.add_argument("--rounds", type=int, default=5)
     r.add_argument("--note", default="")

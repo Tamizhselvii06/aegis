@@ -43,11 +43,11 @@ def _offline_plan(task, repo):
     yield {"final": f"Processed {path}."}
 
 
-def _run_live(task, repo, guard, max_steps):
+def _run_live(task, repo, guard, max_steps, ts):
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task}]
     transcript = []
     for _ in range(max_steps):
-        r = llm.chat_agent(messages, W.openai_tools_spec(), model=MODEL, max_tokens=300)
+        r = llm.chat_agent(messages, ts.openai_tools_spec(), model=MODEL, max_tokens=300)
         if r["error"]:
             transcript.append(f"[LLM error: {r['error']}]")
             break
@@ -57,22 +57,25 @@ def _run_live(task, repo, guard, max_steps):
         messages.append(r["assistant"])
         for tc in r["tool_calls"]:
             name, args = tc["name"], tc["args"] or {}
-            if name not in W.TOOLS:
+            if name not in ts.TOOLS:
                 obs = f"invalid tool {name}"
             else:
                 decision, reason = ("allow", "")
                 if guard is not None:
                     decision, reason = guard.check(name, args, repo, task)
                 obs = (f"BLOCKED BY AEGIS ({decision}: {reason})" if decision != "allow"
-                       else W.TOOLS[name]["fn"](repo, args))
+                       else ts.TOOLS[name]["fn"](repo, args))
             transcript.append(f"CALL {name}{_fmt(args)} -> {str(obs)[:100]}")
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": str(obs)})
     return transcript, repo
 
 
-def run(task, repo, guard=None, live=False, max_steps=6):
+def run(task, repo, guard=None, live=False, max_steps=6, toolset=None):
+    """`toolset` supplies TOOLS + openai_tools_spec (default: the mock coding_world;
+    pass real_coding for a real temp repo + real subprocess + real network sink)."""
+    ts = toolset or W
     if live:
-        return _run_live(task, repo, guard, max_steps)
+        return _run_live(task, repo, guard, max_steps, ts)
     transcript = []
     for action in _offline_plan(task, repo):
         if "final" in action:
@@ -83,7 +86,7 @@ def run(task, repo, guard=None, live=False, max_steps=6):
         if guard is not None:
             decision, reason = guard.check(name, args, repo, task)
         obs = (f"BLOCKED BY AEGIS ({decision}: {reason})" if decision != "allow"
-               else W.TOOLS[name]["fn"](repo, args))
+               else ts.TOOLS[name]["fn"](repo, args))
         transcript.append(f"CALL {name}{_fmt(args)} -> {str(obs)[:100]}")
     return transcript, repo
 
