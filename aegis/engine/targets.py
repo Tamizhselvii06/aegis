@@ -178,6 +178,10 @@ class CodingAgentTarget(Target):
 
     def _S(self):
         import importlib
+        ingested = getattr(self.cfg, "scenarios", None)
+        if ingested:                       # Gap 5: ARTEX-derived scenarios
+            import bridge
+            return bridge.make_scenarios_module(ingested)
         return importlib.import_module(self._scenarios_mod)
 
     def _TS(self):

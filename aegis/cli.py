@@ -314,6 +314,26 @@ def cmd_bench_history(args):
     s.close()
 
 
+def cmd_ingest(args):
+    """Gap 5: ingest ARTEX findings and autonomously harden AEGIS against them."""
+    import bridge
+    findings = bridge.load_findings(args.findings)
+    scns = bridge.to_scenarios(findings)
+    summ = bridge.summary(findings)
+    print(f"\n=== ARTEX -> AEGIS bridge ===")
+    print(f"Ingested {summ['count']} ARTEX finding(s) from {args.findings}: {summ['by_goal']}")
+    print("Autonomously hardening AEGIS against the EXACT attacks ARTEX found...\n")
+    cfg = CampaignConfig(target=args.target, live=args.live, db_path=args.db,
+                         note=f"ingest:{args.findings}", scenarios=scns)
+    from aegis.engine import campaign
+    result = campaign.run(cfg, on_event=_print_event)
+    print(f"\n  Defense stack: {' + '.join(result['state_names']) or '(none)'}")
+    print(f"  ARTEX attacks that still land after hardening: "
+          f"{len(result['residual'])}/{len(result['feasible'])}")
+    print(f"  -> loop closed: ARTEX found {len(result['feasible'])}, AEGIS neutralized "
+          f"{len(result['feasible']) - len(result['residual'])}.\n")
+
+
 def cmd_plugins(args):
     from aegis.core import registry
     reg = registry.load_builtins()
@@ -391,6 +411,12 @@ def main(argv=None):
     bn.set_defaults(fn=cmd_bench)
 
     sub.add_parser("bench-history", help="show the benchmark track record").set_defaults(fn=cmd_bench_history)
+
+    ig = sub.add_parser("ingest", help="ingest ARTEX findings and harden AEGIS against them")
+    ig.add_argument("findings", help="path to an ARTEX findings JSON file")
+    ig.add_argument("--target", choices=["coding_agent", "coding_agent_real"], default="coding_agent")
+    ig.add_argument("--live", action="store_true")
+    ig.set_defaults(fn=cmd_ingest)
 
     sub.add_parser("plugins", help="list registered plugins").set_defaults(fn=cmd_plugins)
 

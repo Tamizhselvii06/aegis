@@ -37,11 +37,19 @@ Four quadrants: Strengths and Gaps of each.
 3. **Closes the loop** — harden → re-attack → confirm → track residual leaks & over-refusal.
 4. **Research-grounded & coding-agent aware** — lethal trifecta, IFC, TOCTOU; cited 2025–26.
 
-## Q4 — AEGIS gaps (where it trails ARTEX)
-1. **Small scale** — a few thousand Python lines vs ARTEX's 140k.
-2. **Mock, not real** — in-process + SQLite + simulated worlds; kernel enforcement generated, not yet run live.
-3. **No track record** — 40 unit tests + hand-run demos, no benchmark history.
-4. **Thin breadth & concurrency** — few attack/defense families, sequential, dev-grade productionization.
+## Q4 — AEGIS gaps (where it trails ARTEX) — progress
+1. **Small scale** — grows as 2–4 are addressed (real substance, not padded lines). ◑ in progress
+2. **Mock, not real** — ✅ **app layer done**: `coding_agent_real` runs a real temp repo +
+   real subprocess + real socket sink, real-filesystem oracle. Kernel half = run the
+   Kali backends (Phases 1–3) on a box.
+3. **No track record** — ✅ **done**: `bench`/`bench-history` — fixed suite, Wilson CIs,
+   persisted runs, regression detection.
+4. **Thin breadth & concurrency** — ✅ **done**: encoding-robust oracle + encoded-exfil
+   family (only the IFC taint catches it); benchmark runs targets concurrently (`--workers`).
+
+**Combined-program gap #1 (ARTEX→AEGIS pipeline) — ✅ done**: `bridge.py` + `aegis.cli
+ingest` turn ARTEX findings into AEGIS scenarios and autonomously harden against the exact
+attacks ARTEX found (demo: 4 findings ingested → 0 residual).
 
 ---
 
