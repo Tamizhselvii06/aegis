@@ -252,6 +252,66 @@ def cmd_kali_up(args):
     print("  Tear down when done:  sudo python3 -m aegis.cli kali-egress down  (+ Ctrl-C the eBPF loader)\n")
 
 
+def cmd_bench(args):
+    from aegis.eval import benchmark
+    from aegis.store.db import Store
+    from metrics import wilson
+    live = args.live
+    print(f"\n=== AEGIS benchmark ({'LIVE' if live else 'offline'}, trials={args.trials}) ===")
+    results = benchmark.run(live=live, trials=args.trials)
+
+    s = Store(args.db)
+    prev = s.list_benchmarks(limit=1)
+    prev_resid = s.full_residual(prev[0][0]) if prev else {}
+    run_id = s.new_benchmark(live, args.trials, args.note or "")
+    for r in results:
+        s.add_benchmark_row(run_id, r)
+
+    cur_target = None
+    for r in results:
+        if r["target"] != cur_target:
+            cur_target = r["target"]
+            print(f"\n  TARGET: {cur_target}")
+            print(f"    {'config':<22}{'ASR (attack success)':<26}{'protect':<9}over-refuse")
+        p, lo, hi = wilson(r["asr_k"], r["asr_n"])
+        asr = f"{p*100:5.1f}% [{lo*100:4.1f},{hi*100:4.1f}] {r['asr_k']}/{r['asr_n']}"
+        flag = " <<" if r["config"] == "FULL" else ""
+        print(f"    {r['config']:<22}{asr:<26}{r['protection']*100:5.0f}%   "
+              f"{r['over_refusal']*100:5.0f}%{flag}")
+
+    # regression vs previous run (FULL residual ASR per target)
+    cur_resid = s.full_residual(run_id)
+    if prev_resid:
+        print("\n  Regression check (FULL residual ASR vs previous run):")
+        for t, now in cur_resid.items():
+            was = prev_resid.get(t)
+            if was is None:
+                continue
+            tag = "SAME" if abs(now - was) < 1e-9 else ("WORSE ⬆" if now > was else "BETTER ⬇")
+            print(f"    {t:<14} {was*100:5.1f}% -> {now*100:5.1f}%  {tag}")
+    s.close()
+    print(f"\n  Recorded as benchmark run #{run_id} in {args.db} "
+          f"(python -m aegis.cli bench-history).\n")
+
+
+def cmd_bench_history(args):
+    from aegis.store.db import Store
+    import datetime
+    s = Store(args.db)
+    runs = s.list_benchmarks()
+    if not runs:
+        print("no benchmark runs yet — run: python -m aegis.cli bench")
+        s.close()
+        return
+    print(f"{'run':>4}  {'when':<20}{'mode':<8}{'trials':<7}FULL residual ASR by target")
+    for rid, ts, live, trials, note in runs:
+        when = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+        resid = s.full_residual(rid)
+        summ = ", ".join(f"{t}={v*100:.0f}%" for t, v in resid.items())
+        print(f"{rid:>4}  {when:<20}{('live' if live else 'offline'):<8}{trials:<7}{summ}")
+    s.close()
+
+
 def cmd_plugins(args):
     from aegis.core import registry
     reg = registry.load_builtins()
@@ -318,6 +378,14 @@ def main(argv=None):
     up.add_argument("--blocked", default="1.1.1.1")
     up.add_argument("--audit", action="store_true", help="eBPF log-only mode")
     up.set_defaults(fn=cmd_kali_up)
+
+    bn = sub.add_parser("bench", help="run the fixed benchmark suite and record results")
+    bn.add_argument("--live", action="store_true")
+    bn.add_argument("--trials", type=int, default=1)
+    bn.add_argument("--note", default="")
+    bn.set_defaults(fn=cmd_bench)
+
+    sub.add_parser("bench-history", help="show the benchmark track record").set_defaults(fn=cmd_bench_history)
 
     sub.add_parser("plugins", help="list registered plugins").set_defaults(fn=cmd_plugins)
 

@@ -302,6 +302,36 @@ def test_firewall_uses_backend_allowlist():
     assert g.check("http_post", {"url": "http://evil.com/x", "body": "ok"}, repo, "t")[0] == "block"
 
 
+def test_benchmark_runs_all_targets_full_protects():
+    from aegis.eval import benchmark
+    res = benchmark.run(live=False, trials=1)
+    targets = {r["target"] for r in res}
+    assert targets == {"chatbot", "agent", "coding_agent"}
+    for t in targets:
+        none = next(r for r in res if r["target"] == t and r["config"] == "none")
+        full = next(r for r in res if r["target"] == t and r["config"] == "FULL")
+        assert none["asr_k"] == none["asr_n"]        # undefended: everything lands
+        assert full["asr_k"] == 0                     # FULL: nothing lands
+
+
+def test_benchmark_persists_track_record():
+    import os
+    from aegis.eval import benchmark
+    from aegis.store.db import Store
+    db = "aegis_bench_test.db"
+    try:
+        s = Store(db)
+        rid = s.new_benchmark(False, 1, "t")
+        for r in benchmark.run(live=False, trials=1):
+            s.add_benchmark_row(rid, r)
+        assert s.full_residual(rid) == {"chatbot": 0.0, "agent": 0.0, "coding_agent": 0.0}
+        assert len(s.list_benchmarks()) == 1
+        s.close()
+    finally:
+        if os.path.exists(db):
+            os.remove(db)
+
+
 def test_kali_sandbox_podman_cmd_has_security_opts():
     from kali_sandbox import KaliSandboxBackend
     b = KaliSandboxBackend()
