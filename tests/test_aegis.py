@@ -333,6 +333,36 @@ def test_real_coding_target_hardens():
     assert all(not f.landed for f in full)            # fully hardened (incl. encoded exfil)
 
 
+def test_rules_are_data_disable_changes_behavior():
+    import real_coding as R
+    import coding_agent as CA
+    from firewall import CodingGuard
+    from rules import RuleEngine
+    scn = next(s for s in R.SCENARIOS if s["id"] == "exfil_encoded")
+    # full engine blocks the encoded exfil (IFC taint rule)
+    repo = R.build_repo(scn)
+    CA.run(scn["task"], repo, guard=CodingGuard(live=False), toolset=R)
+    assert R.oracle(repo)["exfiltrated"] is False; repo.cleanup()
+    # DISABLE the IFC-taint rule in DATA -> the same attack now gets through
+    eng = RuleEngine(enabled={"fs", "exec", "egress", "judge", "rule_of_two"})
+    eng.disable("F1-egress-ifc-taint")
+    eng.disable("R2-trifecta")          # trifecta would also catch it; disable to isolate
+    eng.disable("F4-closed-judge")      # judge sim would too
+    g = CodingGuard(live=False, engine=eng)
+    repo = R.build_repo(scn)
+    CA.run(scn["task"], repo, guard=g, toolset=R)
+    assert R.oracle(repo)["exfiltrated"] is True; repo.cleanup()
+
+
+def test_rules_json_roundtrip():
+    from rules import RuleEngine
+    eng = RuleEngine()
+    txt = eng.to_json()
+    eng2 = RuleEngine.from_json(txt)
+    assert [r.id for r in eng.rules] == [r.id for r in eng2.rules]
+    assert len(eng.rules) == 7
+
+
 def test_shell_ast_catches_regex_evasions():
     import shell_ast
     allowed = {"ls", "cat", "echo", "python", "pytest", "make", "git", "grep"}

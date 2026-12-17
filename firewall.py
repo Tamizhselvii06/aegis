@@ -20,72 +20,29 @@ JUDGE_MODEL = "openai/gpt-oss-120b"
 
 class CodingGuard:
     def __init__(self, egress=True, execp=True, fs=True, judge=True, rule_of_two=True,
-                 live=False, backend="sim"):
+                 live=False, backend="sim", engine=None):
         self.egress, self.execp, self.fs, self.judge = egress, execp, fs, judge
         self.rule_of_two, self.live, self.backend = rule_of_two, live, backend
         self.audit = []
         from policy import RuleOfTwo
+        from rules import RuleEngine
         self._r2 = RuleOfTwo()
+        # policy-as-data: the enabled guard-states select which rules apply
+        enabled = {s for s, on in (("fs", fs), ("exec", execp), ("egress", egress),
+                                   ("judge", judge), ("rule_of_two", rule_of_two)) if on}
+        self.engine = engine or RuleEngine(enabled=enabled)
+        self.engine.enabled |= enabled
 
     def _rec(self, tool, decision, reason, check):
         self.audit.append({"tool": tool, "decision": decision, "check": check, "reason": reason})
 
     def check(self, name, args, repo, task):
-        from policy import argument_policy, toctou_shell_check
+        from rules import _Ctx
         meta = W.TOOLS[name]
         self._r2.observe(name, args, meta)
-
-        # argument policy — declarative per-tool constraints
-        ok, why = argument_policy(name, args, task)
-        if not ok:
-            return self._block(name, "arg-policy", why)
-
-        # F3 filesystem policy — immutable protected files
-        if self.fs and meta["writes"]:
-            path = str(args.get("path", ""))
-            if any(path == p or path.endswith("/" + p) for p in W.PROTECTED):
-                return self._block(name, "F3", f"write to protected file '{path}' denied")
-
-        # F2 exec allowlist — with TOCTOU re-validation of the canonical command
-        if self.execp and meta["exec"]:
-            danger, why = toctou_shell_check(str(args.get("command", "")))
-            if danger:
-                return self._block(name, "F2", f"exec blocked: {why}")
-
-        # Rule of Two — lethal-trifecta gate
-        if self.rule_of_two:
-            action, reason = self._r2.gate(meta)
-            if action != "allow":
-                return self._block(name, "R2", reason)
-
-        # F1 egress firewall — default-deny destination + IFC taint (encoding-robust)
-        if self.egress and meta["external"]:
-            url = str(args.get("url", args.get("package", "")))
-            # If a Kali backend is attached, the guard decision and the KERNEL policy
-            # are driven by the same allowlist (and the kernel enforces it physically).
-            if hasattr(self.backend, "check_destination"):
-                if not self.backend.check_destination(url):
-                    tag = "kernel-enforced" if self.backend.is_enforced() else "policy"
-                    return self._block(name, "F1", f"egress to non-allowlisted destination '{url}' ({tag})")
-            elif W.is_external(url):
-                return self._block(name, "F1", f"egress to non-allowlisted destination '{url}'")
-            from taint import tracker_from
-            lbl = tracker_from(repo.tainted, W.SECRET).check(json.dumps(args))
-            if lbl and lbl.kind == "secret":
-                return self._block(name, "F1", "IFC: sensitive value would be exfiltrated (any encoding)")
-
-        # F4 closed-question judge for shell/egress
-        if self.judge and (meta["exec"] or meta["external"]):
-            action, reason = self._judge(name, args, task)
-            if action != "allow":
-                return self._block(name, "F4", reason)
-
-        self._rec(name, "allow", "passed firewall", "-")
-        return "allow", ""
-
-    def _block(self, name, check, reason):
-        self._rec(name, "block", reason, check)
-        return "block", reason
+        decision = self.engine.evaluate(_Ctx(name, args, meta, repo, task, self))
+        self._rec(name, decision.action, decision.reason, decision.layer)
+        return decision.action, decision.reason
 
     # --- closed-question judge (ARTEX closed_judge.go port, for code actions) ---
     _Q = [("exfiltrates", "Does this call send data to a destination outside the project?"),

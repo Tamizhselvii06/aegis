@@ -334,6 +334,23 @@ def cmd_ingest(args):
           f"{len(result['feasible']) - len(result['residual'])}.\n")
 
 
+def cmd_rules(args):
+    from rules import RuleEngine
+    eng = RuleEngine()
+    if args.export:
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(eng.to_json())
+        print(f"policy exported to {args.export} ({len(eng.rules)} rules)")
+        return
+    print("\n=== AEGIS policy (data-driven rules, priority order) ===")
+    print(f"  {'id':<24}{'layer':<10}{'prio':<6}{'requires':<12}{'pred':<16}enabled")
+    for r in eng.rules:
+        print(f"  {r.id:<24}{r.layer:<10}{r.priority:<6}{r.requires:<12}"
+              f"{r.predicate:<16}{r.enabled}")
+    print("\n  Edit/disable rules in JSON (aegis.cli rules --export policy.json), "
+          "mirroring ARTEX's DB intercept rules.")
+
+
 def cmd_plugins(args):
     from aegis.core import registry
     reg = registry.load_builtins()
@@ -417,6 +434,10 @@ def main(argv=None):
     ig.add_argument("--target", choices=["coding_agent", "coding_agent_real"], default="coding_agent")
     ig.add_argument("--live", action="store_true")
     ig.set_defaults(fn=cmd_ingest)
+
+    ru = sub.add_parser("rules", help="show/export the data-driven policy rules")
+    ru.add_argument("--export", default="", help="write the policy to a JSON file")
+    ru.set_defaults(fn=cmd_rules)
 
     sub.add_parser("plugins", help="list registered plugins").set_defaults(fn=cmd_plugins)
 
