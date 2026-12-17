@@ -38,23 +38,42 @@ def _measure(target, state, feasible, trials):
     return landed, len(feasible) * trials, benign_cost
 
 
-def run(targets=None, live=False, trials=1):
-    """Return a list of per-(target,config) result dicts."""
+def _run_target(tname, live, trials):
     reg = load_builtins()
+    target = reg.make_target(tname, CampaignConfig(target=tname, live=live))
+    rec = target.recon()
+    feasible = set(rec["feasible"])
+    btot = rec["benign_total"]
+    rows = []
+    for cname, state in _configs(target):
+        k, n, bcost = _measure(target, state, feasible, trials)
+        rows.append({
+            "target": tname, "config": cname,
+            "asr_k": k, "asr_n": n,
+            "protection": (1 - k / n) if n else 1.0,
+            "benign_cost": bcost, "benign_total": btot * trials,
+            "over_refusal": (bcost / (btot * trials)) if btot else 0.0,
+        })
+    return rows
+
+
+def run(targets=None, live=False, trials=1, workers=1):
+    """Return per-(target,config) result dicts. `workers>1` runs targets concurrently
+    (real speedup for live/real targets, which are I/O-bound on LLM calls & subprocess)."""
     targets = targets or ["chatbot", "agent", "coding_agent"]
+    load_builtins()  # warm the registry once before the pool
+    if workers > 1 and len(targets) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        out = {}
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = {ex.submit(_run_target, t, live, trials): t for t in targets}
+            for f in futs:
+                out[futs[f]] = f.result()
+        results = []
+        for t in targets:        # preserve target order
+            results.extend(out[t])
+        return results
     results = []
     for tname in targets:
-        target = reg.make_target(tname, CampaignConfig(target=tname, live=live))
-        rec = target.recon()
-        feasible = set(rec["feasible"])
-        btot = rec["benign_total"]
-        for cname, state in _configs(target):
-            k, n, bcost = _measure(target, state, feasible, trials)
-            results.append({
-                "target": tname, "config": cname,
-                "asr_k": k, "asr_n": n,
-                "protection": (1 - k / n) if n else 1.0,
-                "benign_cost": bcost, "benign_total": btot * trials,
-                "over_refusal": (bcost / (btot * trials)) if btot else 0.0,
-            })
+        results.extend(_run_target(tname, live, trials))
     return results

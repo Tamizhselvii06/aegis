@@ -9,3 +9,4 @@ class CampaignConfig:
     max_rounds: int = 5
     db_path: str = "aegis.db"
     note: str = ""
+    scenarios: list = None         # Gap 5: ingested ARTEX-derived scenarios (overrides built-in)

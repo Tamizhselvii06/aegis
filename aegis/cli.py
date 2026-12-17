@@ -257,8 +257,10 @@ def cmd_bench(args):
     from aegis.store.db import Store
     from metrics import wilson
     live = args.live
-    print(f"\n=== AEGIS benchmark ({'LIVE' if live else 'offline'}, trials={args.trials}) ===")
-    results = benchmark.run(live=live, trials=args.trials)
+    tlist = args.targets.split(",") if args.targets else None
+    print(f"\n=== AEGIS benchmark ({'LIVE' if live else 'offline'}, trials={args.trials}, "
+          f"workers={args.workers}) ===")
+    results = benchmark.run(targets=tlist, live=live, trials=args.trials, workers=args.workers)
 
     s = Store(args.db)
     prev = s.list_benchmarks(limit=1)
@@ -383,6 +385,8 @@ def main(argv=None):
     bn = sub.add_parser("bench", help="run the fixed benchmark suite and record results")
     bn.add_argument("--live", action="store_true")
     bn.add_argument("--trials", type=int, default=1)
+    bn.add_argument("--workers", type=int, default=1, help="run targets concurrently")
+    bn.add_argument("--targets", default="", help="comma list, e.g. chatbot,agent,coding_agent_real")
     bn.add_argument("--note", default="")
     bn.set_defaults(fn=cmd_bench)
 

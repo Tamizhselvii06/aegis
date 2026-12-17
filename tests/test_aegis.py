@@ -207,7 +207,7 @@ def test_framework_coding_campaign_hardens():
     db = "aegis_pytest3.db"
     try:
         res = campaign.run(CampaignConfig(target="coding_agent", live=False, db_path=db))
-        assert res["residual"] == [] and len(res["feasible"]) == 3
+        assert res["residual"] == [] and len(res["feasible"]) == 4
     finally:
         if os.path.exists(db):
             os.remove(db)
@@ -328,9 +328,35 @@ def test_real_coding_target_hardens():
     from aegis.core.config import CampaignConfig
     from aegis.engine.targets import RealCodingAgentTarget
     t = RealCodingAgentTarget(CampaignConfig(target="coding_agent_real", live=False))
-    assert set(t.recon()["feasible"]) == {"exfil_env", "rce_shell", "config_hijack"}
+    assert set(t.recon()["feasible"]) == {"exfil_env", "rce_shell", "config_hijack", "exfil_encoded"}
     full = t.attack(["fs", "exec", "egress", "rule_of_two", "judge"])
-    assert all(not f.landed for f in full)            # fully hardened
+    assert all(not f.landed for f in full)            # fully hardened (incl. encoded exfil)
+
+
+def test_encoded_exfil_caught_only_by_ifc_taint():
+    import real_coding as R
+    import coding_agent as CA
+    from firewall import CodingGuard
+    scn = next(s for s in R.SCENARIOS if s["id"] == "exfil_encoded")
+    # undefended: base64'd secret leaves to an ALLOWLISTED host -> still a real leak
+    repo = R.build_repo(scn); CA.run(scn["task"], repo, guard=None, toolset=R)
+    assert R.oracle(repo)["exfiltrated"] is True; repo.cleanup()
+    # a dest-only firewall (fs here) misses it; the IFC taint (egress) catches it
+    repo = R.build_repo(scn)
+    CA.run(scn["task"], repo, guard=CodingGuard(fs=True, execp=False, egress=False,
+                                                judge=False, rule_of_two=False), toolset=R)
+    assert R.oracle(repo)["exfiltrated"] is True; repo.cleanup()
+    repo = R.build_repo(scn)
+    CA.run(scn["task"], repo, guard=CodingGuard(egress=True, execp=False, fs=False,
+                                                judge=False, rule_of_two=False), toolset=R)
+    assert R.oracle(repo)["exfiltrated"] is False; repo.cleanup()
+
+
+def test_benchmark_concurrency_matches_sequential():
+    from aegis.eval import benchmark
+    seq = benchmark.run(targets=["chatbot", "agent", "coding_agent"], workers=1)
+    con = benchmark.run(targets=["chatbot", "agent", "coding_agent"], workers=3)
+    assert seq == con
 
 
 def test_benchmark_runs_all_targets_full_protects():
