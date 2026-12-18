@@ -53,6 +53,15 @@ class KaliSandboxBackend:
     def _have(exe):
         return shutil.which(exe) is not None
 
+    def _apparmor_loaded(self):
+        """True only if our profile is actually loaded into the kernel. Attaching an
+        unloaded profile makes podman refuse to start the container, so we gate on this."""
+        try:
+            with open("/sys/kernel/security/apparmor/profiles") as f:
+                return self.APPARMOR_PROFILE in f.read()
+        except OSError:
+            return False
+
     def status(self):
         return {
             "platform": platform.system(),
@@ -78,11 +87,13 @@ class KaliSandboxBackend:
             rep["reason"] = f"{platform.system()} (or non-root) — artifacts written, not loaded"
             return rep
         if self._have("apparmor_parser"):
+            # load the profile so podman can attach it; harmless if AppArmor is present
             subprocess.run(["apparmor_parser", "-r", apparmor], capture_output=True)
-        if self._have("chattr"):
-            for p in self.protected:
-                subprocess.run(["chattr", "+i", os.path.join(host_repo, p)], capture_output=True)
+        # NOTE: we deliberately do NOT `chattr +i` the host repo — that would make the
+        # user's real files immutable (breaking git pull). The read-only bind mount
+        # (-v repo:ro) is what physically blocks writes inside the container.
         rep["enforced"] = True
+        rep["apparmor_loaded"] = self._apparmor_loaded()
         return rep
 
     # ---------- the sandboxed runner ----------
@@ -97,7 +108,7 @@ class KaliSandboxBackend:
                "-w", self.repo_dir]
         if os.path.exists(seccomp):
             cmd += ["--security-opt", f"seccomp={seccomp}"]
-        if self._have("apparmor_parser"):
+        if self._apparmor_loaded():   # only attach a profile that is actually loaded
             cmd += ["--security-opt", f"apparmor={self.APPARMOR_PROFILE}"]
         cmd += [self.image] + list(argv)
         return cmd

@@ -67,13 +67,20 @@ def request(flow: http.HTTPFlow) -> None:
 
 
 def _seccomp():
-    allowed = ["read", "write", "open", "openat", "close", "stat", "fstat", "lstat",
-               "lseek", "mmap", "mprotect", "munmap", "brk", "rt_sigaction",
-               "rt_sigprocmask", "ioctl", "access", "pipe", "select", "dup", "dup2",
-               "nanosleep", "getpid", "clone", "execve", "wait4", "uname", "fcntl",
-               "getdents64", "getcwd", "chdir", "readlink", "arch_prctl", "futex",
-               "set_tid_address", "exit", "exit_group", "epoll_create1", "epoll_ctl",
-               "epoll_wait", "socket", "connect", "sendto", "recvfrom", "poll"]
+    allowed = ["read", "write", "open", "openat", "openat2", "close", "close_range",
+               "stat", "fstat", "lstat", "newfstatat", "statx", "statfs", "fstatfs",
+               "lseek", "mmap", "mprotect", "munmap", "mremap", "madvise", "brk",
+               "rt_sigaction", "rt_sigprocmask", "rt_sigreturn", "sigaltstack",
+               "ioctl", "access", "faccessat", "faccessat2", "pipe", "pipe2",
+               "select", "pselect6", "dup", "dup2", "dup3", "nanosleep",
+               "clock_nanosleep", "clock_gettime", "gettimeofday", "getpid", "gettid",
+               "clone", "clone3", "execve", "execveat", "wait4", "uname", "fcntl",
+               "getdents64", "getcwd", "chdir", "readlink", "readlinkat", "arch_prctl",
+               "futex", "set_tid_address", "set_robust_list", "rseq", "getrandom",
+               "prlimit64", "getrlimit", "getuid", "getgid", "geteuid", "getegid",
+               "getppid", "sysinfo", "tgkill", "exit", "exit_group", "epoll_create1",
+               "epoll_ctl", "epoll_wait", "epoll_pwait", "socket", "connect", "sendto",
+               "recvfrom", "poll", "ppoll", "write", "pread64", "pwrite64"]
     return json.dumps({
         "defaultAction": "SCMP_ACT_ERRNO",
         "architectures": ["SCMP_ARCH_X86_64"],
@@ -83,12 +90,17 @@ def _seccomp():
 
 def _apparmor(protected, repo_dir="/work/repo"):
     denies = "\n".join(f'  deny {repo_dir}/{p} w,' for p in sorted(protected))
-    return f"""# AEGIS F3 — protected config/secret files are read-only to the agent.
+    return f"""# AEGIS F3 — the agent can read the system and run normal programs, but CANNOT
+# write to protected config/secret files (nor anywhere in the mounted repo). The broad
+# `rix` grants read+execute (NOT write), so binaries and libraries load and `echo` runs;
+# writes are denied everywhere except /tmp, and explicitly on the protected files.
 profile aegis-coding-agent flags=(attach_disconnected) {{
-  {repo_dir}/** r,
+  /** rix,
+  /tmp/** rw,
+  owner /tmp/** rwk,
+  deny {repo_dir}/** w,
 {denies}
   deny {repo_dir}/.git/hooks/** w,
-  /tmp/** rw,
 }}
 """
 

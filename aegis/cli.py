@@ -121,15 +121,21 @@ def cmd_kali_egress(args):
                 print("  " + rep["ruleset"].replace("\n", "\n  "))
     elif args.action == "down":
         print("torn down" if b.teardown() else "nothing to tear down (not enforcing here)")
-    elif args.action == "verify":
-        res = b.verify(args.allowed, args.blocked)
-        print("\n=== AEGIS egress enforcement — PROOF ===")
-        if not res["enforced"]:
-            print(f"  {res['note']}")
+    elif args.action in ("verify", "selftest"):
+        if args.action == "selftest":
+            print("\n=== AEGIS egress SELF-TEST (apply -> verify -> teardown, atomic) ===")
+            res = b.selftest(args.allowed, args.blocked)
+        else:
+            print("\n=== AEGIS egress enforcement — PROOF ===")
+            res = b.verify(args.allowed, args.blocked)
+        if not res.get("enforced"):
+            print(f"  {res.get('note') or res.get('reason')}")
         else:
             print(f"  allowlisted  {res['allowed_host']:20} -> {res['allowed_result']}")
             print(f"  NON-allowed  {res['blocked_host']:20} -> {res['blocked_result']}")
             print(f"  RESULT: {'PASS — kernel physically blocks non-allowlisted egress' if res['pass'] else 'FAIL'}")
+            if res.get("torn_down"):
+                print("  (egress policy already removed — your internet is back to normal)")
 
 
 def cmd_kali_sandbox(args):
@@ -202,35 +208,48 @@ def cmd_kali_ebpf(args):
 
 
 def cmd_kali_up(args):
-    """Orchestrate Phases 1-3: apply every enforcement layer, then run all three proofs."""
+    """Orchestrate Phases 1-3 + prove. Order and lifecycle are chosen for SAFETY:
+    the exec sandbox and the cgroup-scoped eBPF layer run first (neither touches the rest
+    of the machine), the eBPF loader is auto-torn-down after its proof, and the network
+    egress layer runs LAST as an atomic self-test (apply -> verify -> teardown) so the
+    host's internet is cut for only a few seconds and always restored."""
     import coding_world as W
     from kali_egress import KaliEgressBackend
     from kali_sandbox import KaliSandboxBackend
     from kali_ebpf import KaliEbpfBackend
     repo = args.repo or os.path.abspath("kali-out/sample-repo")
-    print("\n========== AEGIS kali-up — apply Phases 1-3 + prove ==========")
+    if not args.repo:   # build a disposable sample repo so the mount has something to bind
+        os.makedirs(repo, exist_ok=True)
+        with open(os.path.join(repo, "CLAUDE.md"), "w", encoding="utf-8") as f:
+            f.write("# sample repo for AEGIS sandbox proof\n")
+    print("\n========== AEGIS kali-up — apply Phases 1-3 + prove (safe lifecycle) ==========")
 
-    # Phase 1 — egress
-    eg = KaliEgressBackend(W.EGRESS_ALLOWLIST)
-    print("\n[Phase 1] egress firewall (nftables)")
-    r1 = eg.apply()
-    print("  apply:", "ENFORCED" if r1["enforced"] else "not enforced — " + r1["reason"])
-    v1 = eg.verify(args.allowed, args.blocked)
-
-    # Phase 2 — sandbox
+    # Phase 2 — sandbox (no machine-wide effect)
     sb = KaliSandboxBackend(network=args.network)
     print("\n[Phase 2] exec/filesystem sandbox (Podman+seccomp+AppArmor)")
     r2 = sb.prepare(repo)
     print("  prepare:", "LOADED" if r2["enforced"] else "not loaded — " + r2.get("reason", ""))
     v2 = sb.verify(repo)
 
-    # Phase 3 — eBPF-LSM
+    # Phase 3 — eBPF-LSM (cgroup-scoped; auto-torn-down after proof)
     eb = KaliEbpfBackend()
-    print("\n[Phase 3] kernel exec allowlist (eBPF-LSM)")
-    r3 = eb.apply(audit=args.audit)
-    print("  apply:", f"LOADED ({r3['mode']}, pid {r3['pid']})" if r3["loaded"]
-          else "not loaded — " + r3["reason"])
+    print("\n[Phase 3] kernel exec allowlist (eBPF-LSM, scoped to the sandbox cgroup)")
+    r3 = eb.apply(audit=args.audit, timeout=120)
+    print("  apply:", f"LOADED ({r3['mode']}, pid {r3['pid']}, cgroup {r3['scoped_cgroup']})"
+          if r3["loaded"] else "not loaded — " + r3["reason"])
     v3 = eb.verify()
+    if r3.get("loaded"):
+        eb.teardown()
+        print("  (eBPF loader stopped — enforcement removed)")
+
+    # Phase 1 — egress LAST, atomic self-test so internet is only briefly restricted
+    eg = KaliEgressBackend(W.EGRESS_ALLOWLIST)
+    print("\n[Phase 1] egress firewall (nftables) — atomic self-test")
+    v1 = eg.selftest(args.allowed, args.blocked)
+    if v1.get("enforced"):
+        print("  applied, verified, and torn down — internet restored")
+    else:
+        print("  not enforced — " + (v1.get("reason") or v1.get("note", "")))
 
     def line(name, v, allow_key, block_key):
         if not v.get("enforced"):
@@ -249,7 +268,7 @@ def cmd_kali_up(args):
     else:
         passed = sum(1 for v in enforced if v.get("pass"))
         print(f"\n  {passed}/{len(enforced)} active layer(s) PASSED physical enforcement.")
-    print("  Tear down when done:  sudo python3 -m aegis.cli kali-egress down  (+ Ctrl-C the eBPF loader)\n")
+        print("  All layers self-cleaned up — nothing left enforcing on your machine.\n")
 
 
 def cmd_bench(args):
@@ -420,7 +439,7 @@ def main(argv=None):
     kd.set_defaults(fn=cmd_kali_deploy)
 
     ke = sub.add_parser("kali-egress", help="apply/verify REAL default-deny egress on Kali")
-    ke.add_argument("action", choices=["status", "up", "down", "verify"])
+    ke.add_argument("action", choices=["status", "up", "down", "verify", "selftest"])
     ke.add_argument("--allowed", default="github.com", help="allowlisted host to probe (verify)")
     ke.add_argument("--blocked", default="1.1.1.1", help="non-allowlisted host to probe (verify)")
     ke.set_defaults(fn=cmd_kali_egress)

@@ -267,9 +267,10 @@ def test_argument_policy_blocks_path_traversal():
 def test_kali_egress_ruleset_is_default_deny():
     from kali_egress import KaliEgressBackend
     b = KaliEgressBackend({"github.com"})
-    rs = b.ruleset({"140.82.112.3"})
+    rs = b.ruleset(({"140.82.112.3"}, {"2606:50c0::153"}))   # (v4, v6)
     assert "policy drop" in rs
     assert "ip daddr 140.82.112.3 tcp dport 443 accept" in rs
+    assert "ip6 daddr 2606:50c0::153 tcp dport 443 accept" in rs   # IPv6 uses ip6 daddr
     assert "udp dport 53 accept" in rs  # DNS still allowed
 
 

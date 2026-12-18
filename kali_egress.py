@@ -59,18 +59,26 @@ class KaliEgressBackend:
 
     # ---------- policy compilation ----------
     def _resolve(self):
-        ips = set(self.allow_ips)
+        """Resolve allowlisted domains to IPv4 and IPv6 sets (kept separate: nftables
+        needs `ip daddr` for v4 and `ip6 daddr` for v6 — mixing them rejects the ruleset)."""
+        v4, v6 = set(), set()
+        for ip in self.allow_ips:
+            (v6 if ":" in ip else v4).add(ip)
         for d in self.allow_domains:
             try:
                 for res in socket.getaddrinfo(d, 443, proto=socket.IPPROTO_TCP):
-                    ips.add(res[4][0])
+                    ip = res[4][0]
+                    (v6 if ":" in ip else v4).add(ip)
             except OSError:
                 pass
-        return ips
+        return v4, v6
 
-    def ruleset(self, ips):
-        allow = "\n".join(f"        ip daddr {ip} tcp dport 443 accept" for ip in sorted(ips)) \
-            or "        # (no destinations resolved — all egress except DNS is dropped)"
+    def ruleset(self, resolved):
+        v4, v6 = resolved
+        lines = [f"        ip daddr {ip} tcp dport 443 accept" for ip in sorted(v4)]
+        lines += [f"        ip6 daddr {ip} tcp dport 443 accept" for ip in sorted(v6)]
+        allow = "\n".join(lines) or \
+            "        # (no destinations resolved — all egress except DNS is dropped)"
         return (
             f"table inet {self.TABLE} {{\n"
             f"    chain output {{\n"
@@ -95,14 +103,30 @@ class KaliEgressBackend:
             return {"enforced": False, "reason": "needs root (sudo) to load nftables"}
         if not self._have("nft"):
             return {"enforced": False, "reason": "nftables not installed (apt install nftables)"}
-        ips = self._resolve()
-        rs = self.ruleset(ips)
+        v4, v6 = self._resolve()
+        rs = self.ruleset((v4, v6))
         subprocess.run(["nft", "delete", "table", "inet", self.TABLE],
                        capture_output=True)  # idempotent
         p = subprocess.run(["nft", "-f", "-"], input=rs, text=True, capture_output=True)
         if p.returncode != 0:
             return {"enforced": False, "reason": "nft load failed: " + p.stderr.strip()}
-        return {"enforced": True, "allow_ips": sorted(ips), "rule_count": len(ips)}
+        allow_ips = sorted(v4) + sorted(v6)
+        return {"enforced": True, "allow_ips": allow_ips, "rule_count": len(allow_ips)}
+
+    def selftest(self, allowed_host, blocked_host, port=443):
+        """SAFE one-shot proof: apply -> verify -> teardown atomically, so the laptop's
+        egress is only restricted for the few seconds of the probe (and always restored,
+        even on error). Returns the verify report plus teardown status."""
+        rep = self.apply()
+        if not rep.get("enforced"):
+            return {**rep, "selftest": True}
+        try:
+            res = self.verify(allowed_host, blocked_host, port)
+        finally:
+            self.teardown()
+        res["torn_down"] = True
+        res["allow_ips"] = rep.get("allow_ips")
+        return res
 
     def teardown(self):
         if not (self._is_linux() and self._is_root() and self._have("nft")):
