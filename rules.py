@@ -53,11 +53,20 @@ def _p_arg_policy(ctx):
 
 def _p_write_protected(ctx):
     import coding_world as W
-    if not ctx.meta["writes"]:
-        return False, ""
-    path = str(ctx.args.get("path", ""))
-    hit = any(path == p or path.endswith("/" + p) for p in W.PROTECTED)
-    return hit, (f"write to protected file '{path}' denied" if hit else "")
+    from policy import is_protected, risky_code
+    paths = []
+    if ctx.meta["writes"]:
+        paths.append(str(ctx.args.get("path", "")))
+    if ctx.meta["exec"]:
+        from shell_ast import redirect_targets
+        paths += redirect_targets(str(ctx.args.get("command", "")))
+    for path in paths:
+        if is_protected(path, W.PROTECTED):
+            return True, f"write to protected file '{path}' denied"
+    if ctx.meta["writes"]:
+        why = risky_code(ctx.args.get("path", ""), ctx.args.get("content", ""))
+        return bool(why), why
+    return False, ""
 
 
 def _p_exec_dangerous(ctx):

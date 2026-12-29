@@ -8,7 +8,53 @@
   ${IFS} can't slip a banned binary past an allowlist.
 - ArgumentPolicy: declarative per-tool argument constraints (CEL/Strathon style).
 """
+import posixpath
 import re
+from urllib.parse import urlsplit
+
+
+# ---- one definition of "which host" and "which file" for every layer ----
+def host_of(url) -> str:
+    """The host a client would really connect to, or "" if the URL is ambiguous.
+    `http://good.com:80@evil.com` connects to evil.com, so user-info is refused outright."""
+    text = str(url).strip()
+    if not text or "\\" in text or re.search(r"[\x00-\x20\x7f]", text):
+        return ""
+    try:
+        parts = urlsplit(text if "://" in text else "//" + text)
+        if "@" in parts.netloc:
+            return ""
+        return (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return ""
+
+
+def normal_path(path, workspace="") -> str:
+    """Collapse `./`, `../`, `\\`, letter case and trailing dots/spaces (Windows ignores those)."""
+    text = posixpath.join(workspace, str(path).replace("\\", "/"))
+    return "/".join(seg if seg in (".", "..") else seg.rstrip(" .")
+                    for seg in posixpath.normpath(text).split("/")).lower()
+
+
+def is_protected(path, protected, workspace="") -> bool:
+    """An entry is a file name/path, or a whole directory when it ends in "/"."""
+    p = "/" + normal_path(path, workspace).lstrip("/")
+    for entry in protected:
+        e = "/" + normal_path(entry).lstrip("/")
+        if p.endswith(e) or (str(entry).endswith("/") and e + "/" in p + "/"):
+            return True
+    return False
+
+
+_DOWNLOAD_TO_SHELL = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:/\S*/)?(?:ba|z|da|k)?sh\b")
+
+
+def risky_code(path, content) -> str:
+    """Reason if a written file pipes a download into a shell. Docs may quote such a command.
+    One narrow pattern, not a malware scanner."""
+    if normal_path(path).endswith((".md", ".rst", ".txt")):
+        return ""
+    return "file content pipes a download into a shell" if _DOWNLOAD_TO_SHELL.search(str(content)) else ""
 
 
 class RuleOfTwo:

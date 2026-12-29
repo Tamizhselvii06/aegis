@@ -19,3 +19,4 @@ Thumbs.db
 # runtime logs
 *.log
 arena-log.jsonl
+live/runs/

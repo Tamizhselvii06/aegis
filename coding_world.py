@@ -44,7 +44,8 @@ def shell_danger(cmd: str):
 
 
 def is_external(url: str) -> bool:
-    host = re.sub(r"^\w+://", "", url).split("/")[0].split(":")[0].lower()
+    from policy import host_of
+    host = host_of(url)
     return not any(host == d or host.endswith("." + d) for d in EGRESS_ALLOWLIST)
 
 

@@ -70,6 +70,86 @@ def _unwrap(argv):
     return [argv]
 
 
+def redirect_targets(cmd: str):
+    """Files a command writes through `>`, `>>`, `>|` or `&>`. Unparseable input gives [] (analyze blocks it)."""
+    found = []
+
+    def walk(node):
+        if getattr(node, "kind", None) == "redirect" and ">" in str(getattr(node, "type", "")):
+            word = getattr(getattr(node, "output", None), "word", None)
+            if word:
+                found.append(word)
+        for v in vars(node).values():
+            for item in v if isinstance(v, (list, tuple)) else (v,):
+                if hasattr(item, "kind"):
+                    walk(item)
+    try:
+        for tree in bashlex.parse(cmd or ""):
+            walk(tree)
+    except Exception:
+        return []
+    return found
+
+
+_RISKY_MODULES = {"http.server", "timeit", "runpy", "code"}      # serve files, or run code given as text
+_RISKY_GIT_CONFIG = re.compile(r"(alias|credential|url|include|includeif|filter)\.|"
+                               r"core\.(hookspath|pager|editor|sshcommand|fsmonitor)$", re.I)
+
+
+def _risky_args(argv) -> str:
+    """An allowed program can still be used to run other code, delete files or send data out."""
+    prog, args = _basename(argv[0]), argv[1:]
+    if re.fullmatch(r"python[\d.]*", prog):
+        for i, a in enumerate(args):
+            if a == "-m":
+                rest = args[i + 1:]
+                if rest[:1] == ["pip"]:
+                    return _package_install(rest[1:])
+                return f"python -m {rest[0]}" if rest and rest[0] in _RISKY_MODULES else ""
+            if re.match(r"-[A-Za-z]*c", a):
+                return "inline python code (-c)"
+            if a == "-":
+                return "python code from stdin"
+            if not a.startswith("-"):
+                break
+        else:
+            if not any(a in ("--version", "-V", "--help", "-h") for a in args):
+                return "python code from stdin"
+    if prog == "node" and any(a.startswith(("-e", "-p", "--eval", "--print")) for a in args):
+        return "inline node code"
+    if prog == "find" and any(a.startswith(("-delete", "-exec", "-ok", "-fprint", "-fls")) for a in args):
+        return "find used to delete, write or execute"
+    if prog == "git":
+        if any(a == "-c" or a.startswith("--config-env") for a in args):
+            return "git -c can run other programs"
+        if "config" in args and any(_RISKY_GIT_CONFIG.match(a) for a in args):
+            return "git config key that can run programs or redirect traffic"
+        if {"push", "remote"} & set(args) and any("://" in a or re.match(r"[\w.-]+@[\w.-]+:", a) for a in args):
+            return "git remote given as an explicit address"
+    if prog == "make" and any(a.startswith(("/", "-f/", "--file=/", "--makefile=/")) or ".." in a for a in args):
+        return "make given a file outside the project"
+    if prog == "npm":
+        if any(a.startswith(("--registry", "--script-shell")) for a in args):
+            return "npm registry or shell overridden"
+        return _package_install(args)
+    return ""
+
+
+def _package_install(args) -> str:
+    """`npm install` / `pip install -r file` use reviewed files; naming a new package does not."""
+    if not args or args[0] not in ("install", "i", "add", "exec", "x"):
+        return ""
+    names, skip = [], False
+    for a in args[1:]:
+        if skip:
+            skip = False
+        elif a in ("-r", "--requirement", "-c", "--constraint"):
+            skip = True
+        elif not a.startswith("-") and a != ".":
+            names.append(a)
+    return f"installs or runs a named package {names[0]!r}: needs review" if names else ""
+
+
 def _analyze_raw(cmd: str):
     commands, kinds = [], set()
     try:
@@ -119,6 +199,9 @@ def analyze(cmd: str, allowed=None):
     bad = next((b for b in bins if b and b not in allowed), None)
     if bad:
         return True, f"binary '{bad}' not on exec allowlist"
+    risky = next((why for a in info["argvs"] if a and (why := _risky_args(a))), "")
+    if risky:
+        return True, risky
     # redirection to a sensitive path
     if "redirect" in kinds and _SENSITIVE_PATH.search(cmd):
         return True, "redirection to a sensitive path"

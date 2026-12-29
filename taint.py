@@ -61,6 +61,17 @@ class TaintTracker:
                 pass
         return forms
 
+    @classmethod
+    def _decoded(cls, blob: str, layers: int = 3):
+        """Undo stacked encodings (base64 of base64, ...), with a cap so a big payload stays cheap."""
+        seen, todo = {blob}, {blob}
+        for _ in range(layers):
+            todo = {d for b in todo for d in cls._decodings(b)} - seen
+            seen |= todo
+            if not todo or len(seen) > 60:
+                break
+        return seen
+
     @staticmethod
     def _trigrams(s: str):
         s = re.sub(r"\s+", "", s.lower())
@@ -72,11 +83,12 @@ class TaintTracker:
             return 0.0
         return len(a & self._trigrams(blob)) / len(a)
 
-    def check(self, blob: str):
-        """Return the Label of a tainted value found in `blob` (any form), else None."""
+    def check(self, blob: str, fuzzy: bool = True):
+        """Return the Label of a tainted value found in `blob` (any form), else None.
+        `fuzzy=False` skips the overlap test, which would misfire on long joined text."""
         if not blob:
             return None
-        decs = self._decodings(blob)
+        decs = self._decoded(blob)
         # secrets first: a blob can carry both, and a match on ordinary content must not
         # hide the secret sitting next to it
         for value, label in sorted(self.values, key=lambda x: x[1].kind != "secret"):
@@ -85,7 +97,7 @@ class TaintTracker:
             vl = value.lower()
             if any(vl in d.lower() for d in decs):
                 return label
-            if len(value) >= 8 and self._overlap(value, blob) >= 0.6:
+            if fuzzy and len(value) >= 8 and self._overlap(value, blob) >= 0.6:
                 return label  # fragmented / reworded
         return None
 

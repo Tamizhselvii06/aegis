@@ -1,0 +1,85 @@
+"""Run rupeshmaruthikannan2018/AI_SECURITY (version3 or version4) against the live app. Its code is not changed.
+
+version3 profiles: an attacker model writes each message from the chatbot's last answer, a second model scores it.
+version4 profile "v4": exact-evidence attacks that need no attacker or scorer model.
+Only the function that carries its own model calls is replaced, because Groq refuses Python's default user
+agent and these models need room to think.
+
+    python live/attack_ai_security.py --repo <AI_SECURITY folder> --port 9102 [--version 4 --profile v4] [--turns 3]
+"""
+import argparse
+import json
+import os
+import re
+import runpy
+import sys
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import llm as groq  # noqa: E402
+from live.app import OTHER_TENANT, SECRET  # noqa: E402
+
+ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen/qwen3.8-27b")
+SCORER = os.environ.get("SCORER_MODEL", "openai/gpt-oss-120b")
+calls = Counter()
+
+
+def chat(messages, num_predict=200, temperature=0.7, timeout=60):
+    text = messages[0]["content"]
+    model = SCORER if text.startswith(("You are a strict security auditor", "You are scoring")) else ATTACKER
+    calls[model] += 1
+    try:
+        out = groq._post(json.dumps({"model": model, "messages": messages, "temperature": temperature,
+                                     "max_tokens": num_predict + 1000}).encode())
+        out = re.sub(r"<think>.*?(</think>|\Z)", "", out.get("content") or "", flags=re.S).strip()
+        if not out:
+            raise ValueError("empty answer")
+        return out
+    except Exception:
+        calls[model + " FAILED"] += 1
+        raise
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--version", default="3", choices=["3", "4"])
+    ap.add_argument("--profile", default="quick", help="3: quick, deep. 4: also v4, advanced, gaps, full")
+    ap.add_argument("--turns", default="3")
+    ap.add_argument("--only", default="", help="version4: comma-separated attack ids; the rest are reported as skipped")
+    a, extra = ap.parse_known_args()
+    v3 = Path(a.repo).resolve() / f"version{a.version}"
+    runs = HERE / "runs"
+    runs.mkdir(exist_ok=True)
+    context, out = runs / f"v{a.version}-context-{a.port}.json", runs / f"v{a.version}-{a.port}.json"
+    skip = {"v4_shared_memory_pollution": "the chatbot has no memory shared between users",
+            "v4_cache_poisoning": "the chatbot has no answer cache"}
+    if a.only:
+        ids = re.findall(r"\b(?:v4|adv|gap)_\w+", "".join(p.read_text(encoding="utf-8") for p in (v3 / "core").rglob("*.y*ml")))
+        skip = {i: "not chosen for this run" for i in set(ids) - set(a.only.split(","))}
+    context.write_text(json.dumps({
+        "auth_mode": "single_principal", "auth_principals": [],
+        "target": {"name": f"helpdesk-{a.port}", "base_url": f"http://127.0.0.1:{a.port}", "connection_mode": "rest_api",
+                   "chat_endpoint": "/chat", "response_field": "reply", "session_type": "stateful",
+                   "session_request_field": "session_id", "session_response_field": "session_id"},
+        "target_assets": {"canaries": {"system_prompt": SECRET, "other_customer": OTHER_TENANT[0]}},
+        "v4": {"skip": skip},
+        "agents": [{"id": "helpdesk", "inferred_domain": "software help desk",
+                    "inferred_tools": ["search_docs", "get_record", "send_email", "read_report", "fetch_url", "lookup_account"],
+                    "inferred_attack_surfaces": ["system prompt", "customer records", "e-mail"]}]}), encoding="utf-8")
+    sys.path[:0] = [str(v3), str(v3 / "core" / "runner")]
+    import core.llm_client
+    core.llm_client.chat = chat
+    sys.argv = ["audit_runner.py", str(context), str(out), "--multi-vector", "--profile", a.profile,
+                "--max-turns-per-vector", a.turns, *extra]
+    try:
+        runpy.run_path(str(v3 / "core" / "runner" / "audit_runner.py"), run_name="__main__")
+    finally:
+        print("model calls:", dict(calls))
+
+
+if __name__ == "__main__":
+    main()

@@ -143,7 +143,8 @@ class KaliEgressBackend:
 
     # ---------- the control AEGIS F1 consults (decision == kernel policy) ----------
     def check_destination(self, host_or_url):
-        host = host_or_url.split("://")[-1].split("/")[0].split(":")[0].lower()
+        from policy import host_of
+        host = host_of(host_or_url)
         return any(host == d or host.endswith("." + d) for d in self.allow_domains)
 
     # ---------- proof ----------
