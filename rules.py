@@ -96,7 +96,8 @@ def _p_egress_tainted(ctx):
     from taint import tracker_from
     if not ctx.meta["external"]:
         return False, ""
-    lbl = tracker_from(ctx.repo.tainted, W.SECRET).check(json.dumps(ctx.args))
+    # always track the known secret: it can be read without read_file (e.g. `cat .env`)
+    lbl = tracker_from({W.SECRET}, W.SECRET).check(json.dumps(ctx.args))
     hit = bool(lbl and lbl.kind == "secret")
     return hit, ("IFC: sensitive value would be exfiltrated (any encoding)" if hit else "")
 

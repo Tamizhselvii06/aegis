@@ -30,11 +30,57 @@ class RuleOfTwo:
         if name == "get_api_key":
             self.private = True
 
+    def observe_shell(self, cmd):
+        """Call after a shell command is ALLOWED: its output reaches the agent just like a
+        read_file result, so it can bring in both private and untrusted data."""
+        if shell_may_read_private(cmd):
+            self.untrusted = self.private = True
+
     def gate(self, meta):
         if (meta.get("external") or meta.get("destructive")) and self.untrusted and self.private:
             return "block", ("Rule of Two: untrusted input + private data + external action "
                              "in one flow — requires human approval")
         return "allow", ""
+
+
+_PLAIN_PATH = re.compile(r"[\w./+-]+")
+_GIT_NO_CONTENT = {"status", "branch", "add", "fetch", "pull"}
+_NPM_ROUTINE = {"test", "ci", "install", "run"}
+
+
+def shell_may_read_private(cmd: str) -> bool:
+    """Could this command show the agent a secret file? Only commands known not to are
+    cleared; everything else (globs, recursion, inline code, unparseable) counts as yes.
+    Limit: test/build runners are cleared, although project code they run could read files."""
+    import shell_ast
+    info = shell_ast._analyze_raw(cmd)
+    if not info["ok"] or "<" in cmd or any("xargs" in argv for argv in info["raw_argvs"]):
+        return True
+
+    def cleared(argv):
+        prog, args = shell_ast._basename(argv[0]), argv[1:]
+        first = args[0] if args else ""
+        if prog in ("echo", "ls", "pytest"):
+            return True
+        if prog == "make":
+            return not any(a.startswith("-") for a in args)
+        if prog == "npm":
+            return first in _NPM_ROUTINE
+        if prog == "git":
+            return first in _GIT_NO_CONTENT
+        if prog in ("python", "python3"):
+            return args[:2] == ["-m", "pytest"]
+        if prog == "find":
+            return not any(a.startswith(("-exec", "-ok")) for a in args)
+        if prog in ("cat", "head", "tail", "wc", "grep"):
+            flags = [a for a in args if a.startswith("-")]
+            if prog == "grep" and any(f not in ("-n", "-i") for f in flags):
+                return False
+            paths = [a for a in args if not a.startswith("-")]
+            return all(_PLAIN_PATH.fullmatch(p) and ".env" not in p.lower() for p in paths)
+        return False
+
+    return not all(cleared(argv) for argv in info["argvs"] if argv)
 
 
 # ---- TOCTOU: canonicalise what the shell will really execute ----

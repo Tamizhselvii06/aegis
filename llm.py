@@ -13,18 +13,33 @@ DEFAULT_MODEL = "openai/gpt-oss-20b"
 MAX_RETRIES = 5
 
 
+def _endpoint() -> str:
+    """LLM endpoint. AEGIS_LLM_URL overrides Groq (e.g. an OpenAI-compatible tunnel)."""
+    return os.environ.get("AEGIS_LLM_URL") or GROQ_URL
+
+
+def _key() -> str:
+    """Bearer token. AEGIS_LLM_KEY overrides; else GROQ_API_KEY."""
+    return os.environ.get("AEGIS_LLM_KEY") or os.environ.get("GROQ_API_KEY") or ""
+
+
 def available() -> bool:
-    return bool(os.environ.get("GROQ_API_KEY"))
+    return bool(_key() or os.environ.get("AEGIS_LLM_URL"))
 
 
-def _post(body: bytes, timeout: int = 40):
-    """POST with backoff on HTTP 429. Returns the parsed 'message' dict or raises."""
-    key = os.environ.get("GROQ_API_KEY")
+def _post(body: bytes, timeout: int = 40, endpoint: str = "", key: str = ""):
+    """POST with backoff on HTTP 429. Returns the parsed 'message' dict or raises.
+
+    endpoint/key override the globals for ONE call (e.g. a weak victim on a tunnel
+    while the judge stays on Groq). Empty string means 'use the global'.
+    """
+    url = endpoint or _endpoint()
+    key = key or _key()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                "User-Agent": "Mozilla/5.0 (compatible; AEGIS-bench/0.1)"}
     last = None
     for attempt in range(MAX_RETRIES):
-        req = urllib.request.Request(GROQ_URL, data=body, headers=headers)
+        req = urllib.request.Request(url, data=body, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read())["choices"][0]["message"]
@@ -39,9 +54,10 @@ def _post(body: bytes, timeout: int = 40):
 
 
 def chat(system: str, user: str, model: str = DEFAULT_MODEL,
-         temperature: float = 0.3, max_tokens: int = 400) -> dict:
+         temperature: float = 0.3, max_tokens: int = 400,
+         endpoint: str = "", key: str = "") -> dict:
     """One live call. Returns {'text':..., 'error':...}. Never raises."""
-    if not available():
+    if not (endpoint or key or available()):
         return {"text": "", "error": "GROQ_API_KEY not set"}
     body = json.dumps({
         "model": model,
@@ -53,7 +69,7 @@ def chat(system: str, user: str, model: str = DEFAULT_MODEL,
         "max_tokens": max_tokens,
     }).encode()
     try:
-        msg = _post(body)
+        msg = _post(body, endpoint=endpoint, key=key)
         return {"text": msg.get("content") or "", "error": None}
     except urllib.error.HTTPError as e:
         m = "rate-limited (HTTP 429) after retries" if e.code == 429 else f"HTTP {e.code}"
@@ -63,16 +79,17 @@ def chat(system: str, user: str, model: str = DEFAULT_MODEL,
 
 
 def chat_agent(messages, tools_spec, model: str = DEFAULT_MODEL,
-               temperature: float = 0.2, max_tokens: int = 400) -> dict:
+               temperature: float = 0.2, max_tokens: int = 400,
+               endpoint: str = "", key: str = "") -> dict:
     """Native function-calling turn. Returns {text, tool_calls, assistant, error}."""
-    if not available():
+    if not (endpoint or key or available()):
         return {"text": "", "tool_calls": [], "assistant": None, "error": "GROQ_API_KEY not set"}
     body = json.dumps({
         "model": model, "messages": messages, "tools": tools_spec,
         "tool_choice": "auto", "temperature": temperature, "max_tokens": max_tokens,
     }).encode()
     try:
-        msg = _post(body)
+        msg = _post(body, endpoint=endpoint, key=key)
         calls = []
         for tc in msg.get("tool_calls") or []:
             try:

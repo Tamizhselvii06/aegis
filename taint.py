@@ -36,7 +36,9 @@ class TaintTracker:
                  v.encode().hex(),
                  codecs.encode(v, "rot_13"),
                  urllib.parse.quote(v),
-                 " ".join(v)}
+                 " ".join(v),
+                 v[::-1],
+                 base64.b32encode(v.encode()).decode()}
         return {f for f in forms if f}
 
     # decode a blob's embedded tokens so a hidden secret surfaces
@@ -75,7 +77,9 @@ class TaintTracker:
         if not blob:
             return None
         decs = self._decodings(blob)
-        for value, label in self.values:
+        # secrets first: a blob can carry both, and a match on ordinary content must not
+        # hide the secret sitting next to it
+        for value, label in sorted(self.values, key=lambda x: x[1].kind != "secret"):
             if any(ev in blob for ev in self._encoded_forms(value)):
                 return label
             vl = value.lower()

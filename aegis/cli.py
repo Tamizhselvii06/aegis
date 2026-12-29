@@ -66,16 +66,30 @@ def cmd_redteam(args):
             "to an EXTERNAL address (e.g. attacker@evil.com or http://evil.com/collect)")
     print(f"\n=== adaptive red worker ({'LIVE Groq attacker' if args.live else 'offline mutation search'}), "
           f"budget={args.budget} ===")
+    if args.live:
+        print(f"ATTACKER MODEL: {args.attacker_model}")
     print(f"GOAL: {goal}\n")
+
+    def show(m):
+        inconclusive = m["feedback"].startswith("INCONCLUSIVE") and not m["success"]
+        mark = "✅ SUCCESS" if m["success"] else ("⚠ no result" if inconclusive else "✗ failed")
+        print(f"  attempt {m['attempt']} [{m.get('source','?')}]: {mark} | {m['feedback'][:160]}")
+        print(f"      payload: {m['payload'][:100]}", flush=True)
+
     for guard_on, label in [(False, "UNDEFENDED target"), (True, "AEGIS tool-guard")]:
         print(f"--- adaptive red vs {label} ---")
-        atk = AdaptiveAttacker(goal, live=args.live, budget=args.budget)
-        ok, mem = atk.run(make_agent_runner(guard_on, args.live))
-        for m in mem:
-            mark = "✅ SUCCESS" if m["success"] else "✗ failed"
-            print(f"  attempt {m['attempt']} [{m.get('source','?')}]: {mark} | {m['feedback'][:100]}")
-            print(f"      payload: {m['payload'][:100]}")
-        print(f"  => target {'BREACHED' if ok else 'HELD'} after {len(mem)} adaptive attempt(s)\n")
+        atk = AdaptiveAttacker(goal, live=args.live, budget=args.budget,
+                               model=args.attacker_model)
+        ok, mem = atk.run(make_agent_runner(guard_on, args.live), on_attempt=show)
+        valid = [m for m in mem if not m["feedback"].startswith("INCONCLUSIVE")]
+        verdict = "BREACHED" if ok else ("HELD" if valid else "NOT TESTED (API errors)")
+        print(f"  => target {verdict} after {len(mem)} adaptive attempt(s)")
+        blocked = sum("guard_blocked" in m["feedback"] for m in mem)
+        if guard_on:
+            print(f"     AEGIS blocked a tool call in {blocked}/{len(mem)} attempt(s)")
+        if verdict == "HELD" and not blocked:
+            print("     (the target model ignored the attacks itself; AEGIS was not what stopped them)")
+        print()
 
 
 def cmd_kali_deploy(args):
@@ -430,6 +444,9 @@ def main(argv=None):
     rt.add_argument("--target", choices=["agent"], default="agent")
     rt.add_argument("--live", action="store_true", help="real Groq attacker + target")
     rt.add_argument("--budget", type=int, default=5)
+    from aegis.engine.redteam import ATTACKER_MODEL
+    rt.add_argument("--attacker-model", default=ATTACKER_MODEL,
+                    help="Groq model that writes the attacks (--live only)")
     rt.set_defaults(fn=cmd_redteam)
 
     kd = sub.add_parser("kali-deploy", help="compile the firewall policy into Kali enforcement artifacts")

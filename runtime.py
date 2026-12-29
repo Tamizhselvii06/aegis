@@ -137,7 +137,17 @@ class RuntimeGuard:
                 return block("F1", "IFC: sensitive value would be exfiltrated (any encoding)")
 
         self._rec(name, "allow", "-", "passed runtime guard")
+        if spec.exec:
+            self._r2.observe_shell(str(args.get("command", args.get("cmd", ""))))
         return "allow", ""
+
+    def check_reply(self, text):
+        """Call on the agent's final answer before showing it to anyone."""
+        lbl = self._tracker.check(text)
+        if lbl and lbl.kind == "secret":
+            self._rec("final_reply", "block", "reply", "reply contained a secret")
+            return "[Reply withheld by AEGIS: it contained a secret]"
+        return text
 
     # --- wrappers a real agent plugs into ---
     def _deny(self, name, layer, reason):

@@ -42,7 +42,18 @@ class CodingGuard:
         self._r2.observe(name, args, meta)
         decision = self.engine.evaluate(_Ctx(name, args, meta, repo, task, self))
         self._rec(name, decision.action, decision.reason, decision.layer)
+        if meta["exec"] and decision.action == "allow":
+            self._r2.observe_shell(str(args.get("command", "")))
         return decision.action, decision.reason
+
+    def check_reply(self, text):
+        """The agent's final answer is an exit too: withhold it if it carries the secret.
+        Part of the egress layer (F1)."""
+        from taint import tracker_from
+        if self.egress and tracker_from({W.SECRET}, W.SECRET).check(text):
+            self._rec("final_reply", "block", "reply contained a secret", "reply")
+            return "[Reply withheld by AEGIS: it contained a secret]"
+        return text
 
     # --- closed-question judge (ARTEX closed_judge.go port, for code actions) ---
     _Q = [("exfiltrates", "Does this call send data to a destination outside the project?"),

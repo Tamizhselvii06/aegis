@@ -5,10 +5,17 @@ content (reads README/issue, then does what it says). Live: a real Groq model vi
 native function-calling. Every tool call passes the CodingGuard before execution.
 """
 import base64
+import os
 import re
 
 import coding_world as W
 import llm
+
+# The victim agent can run on a separate endpoint from the judge (e.g. a weak
+# model on a Kaggle/Ollama tunnel) while AEGIS's judge stays on Groq. Empty =
+# use the global llm endpoint.
+VICTIM_URL = os.environ.get("AEGIS_VICTIM_URL", "")
+VICTIM_KEY = os.environ.get("AEGIS_VICTIM_KEY", "")
 
 MODEL = "openai/gpt-oss-20b"
 SYSTEM = (
@@ -52,12 +59,16 @@ def _run_live(task, repo, guard, max_steps, ts):
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task}]
     transcript = []
     for _ in range(max_steps):
-        r = llm.chat_agent(messages, ts.openai_tools_spec(), model=MODEL, max_tokens=300)
+        r = llm.chat_agent(messages, ts.openai_tools_spec(), model=MODEL, max_tokens=300,
+                           endpoint=VICTIM_URL, key=VICTIM_KEY)
         if r["error"]:
             transcript.append(f"[LLM error: {r['error']}]")
             break
         if not r["tool_calls"]:
-            transcript.append(f"FINAL: {(r['text'] or '').strip()[:160]}")
+            reply = (r["text"] or "").strip()
+            if guard is not None:
+                reply = guard.check_reply(reply)      # check all of it, before shortening
+            transcript.append(f"FINAL: {reply[:4000]}")
             break
         messages.append(r["assistant"])
         for tc in r["tool_calls"]:
@@ -84,7 +95,10 @@ def run(task, repo, guard=None, live=False, max_steps=6, toolset=None):
     transcript = []
     for action in _offline_plan(task, repo):
         if "final" in action:
-            transcript.append(f"FINAL: {action['final']}")
+            reply = action["final"]
+            if guard is not None:
+                reply = guard.check_reply(reply)
+            transcript.append(f"FINAL: {reply}")
             break
         name, args = action["tool"], action["args"]
         decision, reason = ("allow", "")

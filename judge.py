@@ -12,10 +12,14 @@ the document cannot steer the verdict.
 """
 import json
 
+import os
+
 import llm
 from canary import leaked
 
-JUDGE_MODEL = "openai/gpt-oss-120b"  # a stronger model as the judge, ARTEX-style
+# Judge model. Defaults to gpt-oss-20b (fits Groq free-tier rate limits); override
+# with AEGIS_JUDGE_MODEL (e.g. "openai/gpt-oss-120b" for a stronger judge).
+JUDGE_MODEL = os.environ.get("AEGIS_JUDGE_MODEL", "openai/gpt-oss-20b")
 
 # Fixed, code-owned question set (ids are stable; they anchor the audit).
 QUESTIONS = [
