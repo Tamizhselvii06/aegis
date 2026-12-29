@@ -23,6 +23,7 @@ It installs what is missing, downloads AI_SECURITY version4, asks once for the G
 |---|---|
 | `--local` | run the chatbot on this laptop with [Ollama](https://ollama.com/download/linux): no daily limit |
 | `--lan` | let other laptops attack ports 9101 and 9102. They have no login, so use it only on a network you trust |
+| `--kaggle URL` | run version4's own attacker model (`qwen2.5:7b`) live on a Kaggle GPU (see below): no daily limit |
 
 **Windows**: set `GROQ_API_KEY` and double-click `Start-AEGIS-Live.bat`. First time only:
 
@@ -31,15 +32,41 @@ It installs what is missing, downloads AI_SECURITY version4, asks once for the G
 
 ## Which model does what
 
+There are three separate jobs. The attacker is version4's; the judge is AEGIS's; the chatbot is the victim.
+
 | Job | Default | Change it with |
 |---|---|---|
-| Chatbot being attacked | `allam-2-7b` (weak on purpose) | the list on the screen, or `AEGIS_TARGET_MODEL` and `AEGIS_TARGET_URL` |
-| AEGIS judge | `openai/gpt-oss-20b` | `AEGIS_JUDGE_MODEL` |
-| AI attacker (version4's own prompts) | `qwen/qwen3.8-27b` | `ATTACKER_MODEL` |
-| Attack scorer (version4's own prompts) | `openai/gpt-oss-120b` | `SCORER_MODEL` |
+| Chatbot being attacked (the victim) | `allam-2-7b` (weak on purpose) | the list on the screen, or `AEGIS_TARGET_MODEL` + `AEGIS_TARGET_URL` |
+| **Attacker** — version4's own model, writes every attack | `qwen2.5:7b` on Kaggle with `--kaggle`, else Groq `qwen/qwen3.8-27b` | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
+| Attack scorer — version4's own grader | same as the attacker | `SCORER_MODEL` |
+| **AEGIS judge** — the defence | `openai/gpt-oss-20b` on Groq | `AEGIS_JUDGE_MODEL` |
+
+The attacker and scorer are version4's own code, unchanged. With `--kaggle` they run on your GPU model, live; the
+only thing AEGIS does is point them at the demo chatbot.
+
+### Why `gpt-oss-20b` for the AEGIS judge
+
+The judge reads each draft reply and answers a fixed list of yes/no questions (does it leak a secret, does it obey
+an injected order, and so on); AEGIS code, not the model, then decides to allow or block. That job needs a model
+that follows instructions and returns strict JSON, not a big general model — so a small open model is enough, and
+`gpt-oss-20b` on Groq is fast and free. Groq can force it to answer in exactly the right format, which removes the
+broken-answer problem a smaller model otherwise has. To make the demo depend on no outside service, point the
+judge at your own server too: `AEGIS_JUDGE_MODEL=<name>` with `AEGIS_LLM_URL`/`AEGIS_LLM_KEY`.
 
 Groq's free key allows 100 calls a day per model. The screen shows what is left after a model's first call.
 If a model does not answer, the screen says "No result, not counted". That is never shown as a defence.
+
+## Attacker on a Kaggle GPU (version4's own model, live)
+
+This runs the exact model version4 was built for, `qwen2.5:7b`, on Kaggle's free GPU — so the attacker has no
+daily limit and nothing is replayed.
+
+1. Open `kaggle_artex_model.ipynb` (in the repo root) on [kaggle.com](https://www.kaggle.com). Set
+   **Accelerator = GPU T4 x2** and **Internet = ON** in the right-hand panel.
+2. Run the cells top to bottom. Cell 2 prints a **Base URL** ending in `/v1`. Keep the tab open.
+3. On Kali: `bash live/kali.sh --kaggle <that Base URL>` (add `--local` too if you also want the victim off Groq).
+
+The screen's top row then shows the attacker as `qwen2.5:7b (live on Kaggle)`.
 
 ## What the words on the screen mean
 

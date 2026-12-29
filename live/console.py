@@ -27,8 +27,12 @@ sys.path.insert(0, str(HERE.parent))
 from live import app as L  # noqa: E402
 
 RUNS = HERE / "runs"
-ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen/qwen3.8-27b")
-SCORER = os.environ.get("SCORER_MODEL", "openai/gpt-oss-120b")
+# The attacker is version4's own model. With ATTACKER_API_URL set (e.g. the Kaggle GPU URL) it runs live there;
+# otherwise it falls back to a Groq model. Either way nothing is replayed.
+ATTACKER_URL = os.environ.get("ATTACKER_API_URL", "").strip()
+NATIVE = bool(ATTACKER_URL)
+ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen2.5:7b" if NATIVE else "qwen/qwen3.8-27b")
+SCORER = os.environ.get("SCORER_MODEL", ATTACKER if NATIVE else "openai/gpt-oss-120b")
 GROQ_CHATBOTS = ["allam-2-7b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
 # version4 attack id -> (its profile, plain name)
 ATTACKS = {
@@ -93,7 +97,8 @@ class Console:
                 "version4": (self.repo / "version4" / "core").is_dir(), "chatbot": self.apps[0].model,
                 "chatbots": [L.MODEL] if L.TARGET_URL else list(dict.fromkeys([L.MODEL, *GROQ_CHATBOTS])),
                 "local": bool(L.TARGET_URL), "judge": L.judge.JUDGE_MODEL if self.apps[1].use_judge else "off",
-                "attacker": ATTACKER, "scorer": SCORER, "ports": [self.port, self.port + 1],
+                "attacker": ATTACKER + (" (live on Kaggle)" if NATIVE else " (Groq)"), "scorer": SCORER,
+                "ports": [self.port, self.port + 1],
                 "calls": dict(L.llm.CALLS_LEFT), "busy": self.busy}
 
     def begin(self):

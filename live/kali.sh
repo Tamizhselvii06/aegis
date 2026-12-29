@@ -3,12 +3,21 @@
 #   bash live/kali.sh              chatbot, judge and attacker on Groq (100 calls a day per model)
 #   bash live/kali.sh --local      chatbot on this laptop with Ollama, so it has no daily limit
 #   bash live/kali.sh --lan        other laptops on the network may attack ports 9101 and 9102
+#   bash live/kali.sh --kaggle URL version4's own attacker model (qwen2.5:7b) runs live on the Kaggle GPU at URL
+# ATTACKER_API_URL / ATTACKER_MODEL in the environment do the same as --kaggle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 local_model= args=()
-for a in "$@"; do
-  case $a in --local) local_model=1 ;; *) args+=("$a") ;; esac
+while (($#)); do
+  case $1 in
+    --local) local_model=1 ;;
+    --kaggle) shift; export ATTACKER_API_URL=${1:?--kaggle needs the Base URL the Kaggle notebook printed} ;;
+    *) args+=("$1") ;;
+  esac
+  shift
 done
+# The Kaggle notebook prints a URL ending in /v1 and the model name qwen2.5:7b.
+[ -n "${ATTACKER_API_URL:-}" ] && export ATTACKER_MODEL=${ATTACKER_MODEL:-qwen2.5:7b} ATTACKER_API_KEY=${ATTACKER_API_KEY:-ollama}
 
 need=()
 command -v git >/dev/null || need+=(git)

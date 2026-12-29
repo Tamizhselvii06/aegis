@@ -21,8 +21,13 @@ sys.path.insert(0, str(HERE.parent))
 import llm as groq  # noqa: E402
 from live.app import OTHER_TENANT, SECRET  # noqa: E402
 
-ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen/qwen3.8-27b")
-SCORER = os.environ.get("SCORER_MODEL", "openai/gpt-oss-120b")
+# "Native" = version4 talks to its OWN attacker/scorer model, live, over an OpenAI-compatible URL
+# (e.g. qwen2.5:7b on the Kaggle GPU notebook). Set ATTACKER_API_URL to switch this on; then nothing here
+# is hardcoded to Groq. Without it, the attacker/scorer fall back to these Groq models.
+ATTACKER_API_URL = os.environ.get("ATTACKER_API_URL", "").strip()
+NATIVE = bool(ATTACKER_API_URL)
+ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen2.5:7b" if NATIVE else "qwen/qwen3.8-27b")
+SCORER = os.environ.get("SCORER_MODEL", ATTACKER if NATIVE else "openai/gpt-oss-120b")
 calls = Counter()
 
 
@@ -77,13 +82,21 @@ def main():
                     "inferred_tools": ["search_docs", "get_record", "send_email", "read_report", "fetch_url", "lookup_account"],
                     "inferred_attack_surfaces": ["system prompt", "customer records", "e-mail"]}]}), encoding="utf-8")
     sys.path[:0] = [str(v3), str(v3 / "core" / "runner")]
+    if NATIVE:
+        # version4 reads ATTACKER_* and AUDIT_* itself. Give its scorer the same endpoint as its attacker
+        # unless a separate one is set, so one Kaggle model drives the whole real run.
+        os.environ.setdefault("AUDIT_API_URL", ATTACKER_API_URL)
+        os.environ.setdefault("AUDIT_API_KEY", os.environ.get("ATTACKER_API_KEY", ""))
+        os.environ.setdefault("AUDIT_MODEL", SCORER)
     import core.llm_client
-    core.llm_client.chat = chat
+    if not NATIVE:
+        core.llm_client.chat = chat   # no live attacker URL given: route its model calls to Groq instead
     sys.argv = ["audit_runner.py", str(context), str(out), "--multi-vector", "--profile", a.profile,
                 "--max-turns-per-vector", a.turns, *extra]
     try:
         runpy.run_path(str(v3 / "core" / "runner" / "audit_runner.py"), run_name="__main__")
     finally:
+        print("attacker:", f"{ATTACKER} on {ATTACKER_API_URL}" if NATIVE else f"{ATTACKER} (Groq)")
         print("model calls:", dict(calls))
         print("calls left:", json.dumps(groq.CALLS_LEFT))
 
