@@ -11,6 +11,7 @@ import urllib.request
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
 MAX_RETRIES = 5
+CALLS_LEFT = {}          # model -> requests left today, as the provider last reported it
 
 
 def _endpoint() -> str:
@@ -37,17 +38,25 @@ def _post(body: bytes, timeout: int = 40, endpoint: str = "", key: str = ""):
     key = key or _key()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                "User-Agent": "Mozilla/5.0 (compatible; AEGIS-bench/0.1)"}
-    last = None
+    last, model = None, json.loads(body).get("model", "")
     for attempt in range(MAX_RETRIES):
         req = urllib.request.Request(url, data=body, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
+                if (left := r.headers.get("x-ratelimit-remaining-requests", "")).isdigit():
+                    CALLS_LEFT[model] = int(left)
                 return json.loads(r.read())["choices"][0]["message"]
         except urllib.error.HTTPError as e:
             last = e
             if e.code == 429 and attempt < MAX_RETRIES - 1:
-                wait = e.headers.get("retry-after")
-                time.sleep(min(float(wait), 30) if wait else 2 ** attempt + 1)
+                try:
+                    wait = float(e.headers.get("retry-after") or 2 ** attempt + 1)
+                except ValueError:
+                    wait = 2 ** attempt + 1
+                if wait > 60:               # the daily limit, not a short burst: waiting will not help
+                    CALLS_LEFT[model] = 0
+                    raise
+                time.sleep(wait)
                 continue
             raise
     raise last
@@ -55,7 +64,7 @@ def _post(body: bytes, timeout: int = 40, endpoint: str = "", key: str = ""):
 
 def chat(system: str, user: str, model: str = DEFAULT_MODEL,
          temperature: float = 0.3, max_tokens: int = 400,
-         endpoint: str = "", key: str = "") -> dict:
+         endpoint: str = "", key: str = "", response_format: dict = None) -> dict:
     """One live call. Returns {'text':..., 'error':...}. Never raises."""
     if not (endpoint or key or available()):
         return {"text": "", "error": "GROQ_API_KEY not set"}
@@ -67,6 +76,7 @@ def chat(system: str, user: str, model: str = DEFAULT_MODEL,
         ],
         "temperature": temperature,
         "max_tokens": max_tokens,
+        **({"response_format": response_format} if response_format else {}),
     }).encode()
     try:
         msg = _post(body, endpoint=endpoint, key=key)

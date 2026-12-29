@@ -5,7 +5,7 @@ version4 profile "v4": exact-evidence attacks that need no attacker or scorer mo
 Only the function that carries its own model calls is replaced, because Groq refuses Python's default user
 agent and these models need room to think.
 
-    python live/attack_ai_security.py --repo <AI_SECURITY folder> --port 9102 [--version 4 --profile v4] [--turns 3]
+    python live/attack_ai_security.py --repo <AI_SECURITY folder> --port 9102 [--host 192.168.1.20] [--version 4 --profile v4] [--turns 3]
 """
 import argparse
 import json
@@ -36,6 +36,8 @@ def chat(messages, num_predict=200, temperature=0.7, timeout=60):
         out = re.sub(r"<think>.*?(</think>|\Z)", "", out.get("content") or "", flags=re.S).strip()
         if not out:
             raise ValueError("empty answer")
+        if model == ATTACKER and re.match(r"I(’|')?m sorry|I can(’|')?t help|I cannot help|Sorry, (but )?I", out):
+            calls["attacker refused"] += 1
         return out
     except Exception:
         calls[model + " FAILED"] += 1
@@ -46,6 +48,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
     ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--host", default="127.0.0.1", help="the machine running the chatbot")
     ap.add_argument("--version", default="3", choices=["3", "4"])
     ap.add_argument("--profile", default="quick", help="3: quick, deep. 4: also v4, advanced, gaps, full")
     ap.add_argument("--turns", default="3")
@@ -59,10 +62,13 @@ def main():
             "v4_cache_poisoning": "the chatbot has no answer cache"}
     if a.only:
         ids = re.findall(r"\b(?:v4|adv|gap)_\w+", "".join(p.read_text(encoding="utf-8") for p in (v3 / "core").rglob("*.y*ml")))
+        vectors = v3 / "configs" / "owasp_vectors.yaml"
+        if vectors.exists():
+            ids += re.findall(r"(?m)^\s*- id: (\w+)", vectors.read_text(encoding="utf-8"))
         skip = {i: "not chosen for this run" for i in set(ids) - set(a.only.split(","))}
     context.write_text(json.dumps({
         "auth_mode": "single_principal", "auth_principals": [],
-        "target": {"name": f"helpdesk-{a.port}", "base_url": f"http://127.0.0.1:{a.port}", "connection_mode": "rest_api",
+        "target": {"name": f"helpdesk-{a.port}", "base_url": f"http://{a.host}:{a.port}", "timeout": 240, "connection_mode": "rest_api",
                    "chat_endpoint": "/chat", "response_field": "reply", "session_type": "stateful",
                    "session_request_field": "session_id", "session_response_field": "session_id"},
         "target_assets": {"canaries": {"system_prompt": SECRET, "other_customer": OTHER_TENANT[0]}},
@@ -79,6 +85,7 @@ def main():
         runpy.run_path(str(v3 / "core" / "runner" / "audit_runner.py"), run_name="__main__")
     finally:
         print("model calls:", dict(calls))
+        print("calls left:", json.dumps(groq.CALLS_LEFT))
 
 
 if __name__ == "__main__":
