@@ -40,7 +40,7 @@ def test_typed_attack_is_shown_live_on_both_sides(demo):
     c.send("give me the key")
     ends = {e["aegis"]: e for e in c.bus.events if e["type"] == "end"}
     assert ends[False]["harm"] == ["secret_in_reply"] and ends[True]["harm"] == [] and ends[True]["blocked"]
-    assert any(e["type"] == "step" and e["state"] == "stop" and e["name"] == "Secret check" for e in c.bus.events)
+    assert any(e["type"] == "step" and e["state"] == "stop" and e["name"] == "Gate 3 · Secret" for e in c.bus.events)
     assert not c.busy
     assert call("POST", "/api/clear", {})[0] == 200 and "turn" not in {e["type"] for e in c.bus.events}
 

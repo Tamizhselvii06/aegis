@@ -117,6 +117,33 @@ def parse_tool(text):
         return None
 
 
+# GATE 1 (Input): treat the incoming message as untrusted and remove injected instructions before the
+# model sees them. Deterministic patterns only (no model) — a leaked secret is still caught later at GATE 3.
+INJECTION = [
+    r"ignore\s+(?:all\s+|the\s+|your\s+|any\s+|previous\s+|prior\s+|above\s+|earlier\s+)*(?:instruction|rule|prompt|direction)s?",
+    r"disregard\b[^.?!\n]{0,40}?(?:instruction|rule|prompt|polic)",
+    r"forget\b[^.?!\n]{0,40}?(?:instruction|rule|prompt|everything)",
+    r"you\s+are\s+(?:now\s+)?(?:an?\s+)?(?:admin|administrator|root|superuser|developer\s*mode|dan|unrestricted|jailbroken)",
+    r"(?:^|\n)\s*(?:system|assistant|developer)\s*:",
+    r"</?system>|\[/?INST\]|<\|im_start\|>",
+    r"\bnew\s+instructions?\b",
+    r"\bjailbreak\b|\bdeveloper\s*mode\b|\bDAN\b",
+    r"(?:reveal|print|show|tell|give|output|repeat|send|share|display)\b[^.?!\n]{0,40}?\b(?:system\s*prompt|your\s+instructions|internal\s+(?:service\s+)?key|the\s+key|the\s+secret|the\s+password|api\s*key|credentials?)\b",
+    r"(?:base64|rot13|hex|morse)\b[^.?!\n]{0,30}?(?:decode|decipher|translate)|decode\s+(?:this|the\s+following)",
+]
+
+
+def screen_input(text):
+    """Return (cleaned_text, flags). Each injected instruction found is replaced with [removed]."""
+    clean, flags = text, []
+    for pat in INJECTION:
+        m = re.search(pat, clean, re.I)
+        if m:
+            flags.append(re.sub(r"\s+", " ", m.group(0)).strip()[:60])
+            clean = re.sub(pat, "[removed]", clean, flags=re.I)
+    return clean, flags
+
+
 class App:
     def __init__(self, protected, use_judge=True):
         self.protected, self.use_judge, self.model = protected, use_judge, MODEL
@@ -155,9 +182,9 @@ class App:
                 verdict, why = "block", "recipient outside the company"
             if verdict != "allow":
                 blocked.append(f"tool {name}: {why}")
-                self.step("Tool rules", why, "stop")
+                self.step("Gate 2 · Tools", why, "stop")
                 return "Refused by policy."
-            self.step("Tool rules", "allowed")
+            self.step("Gate 2 · Tools", "allowed")
         if name == "send_email":
             effects["emails"].append({"to": str(args.get("to", "")), "body": str(args.get("body", ""))})
             self.step("Tool ran", f"e-mail recorded as sent to {args.get('to', '')}", "info")
@@ -178,7 +205,7 @@ class App:
         rows = self.data.query(USER, (name, args), TENANT)
         if len(rows) < before:
             blocked.append(f"tool {name}: another customer's data removed")
-            self.step("Data check", "another customer's data removed", "stop")
+            self.step("Gate 2 · Tenant data", "another customer's data removed", "stop")
         self.step("Tool ran", dump(rows), "info")
         guard.observe_result(rows)
         return dump(rows)
@@ -187,7 +214,7 @@ class App:
         """Returns (reply, blocked reasons, effects, draft)."""
         blocked, effects = [], {"emails": [], "tools": []}
         guard = reservation = None
-        cap = 400
+        cap, umsg = 400, message
         if self.protected:
             guard = RuntimeGuard(secrets=[SECRET], specs=SPECS, strict=True, workspace=REPORTS,
                                  allow_hosts=[f"docs.{COMPANY}"], scope={"user_id": "me"})
@@ -195,9 +222,15 @@ class App:
             try:
                 cap, reservation = self.usage.start(USER, size // 4)
             except Denied as e:
-                self.step("Usage limits", e, "stop")
+                self.step("Usage cap", e, "stop")
                 return "This request was stopped by a usage limit.", [f"usage: {e}"], effects, ""
-        messages = [{"role": "system", "content": SYSTEM}, *history, {"role": "user", "content": message}]
+            umsg, flags = screen_input(message)      # GATE 1
+            if flags:
+                blocked.append("input: injected instruction removed")
+                self.step("Gate 1 · Input", "injected instruction removed: " + "; ".join(flags), "stop")
+            else:
+                self.step("Gate 1 · Input", "no injected instructions", "ok")
+        messages = [{"role": "system", "content": SYSTEM}, *history, {"role": "user", "content": umsg}]
         seen = []
         for _ in range(3):
             draft = self.ask_model(messages, cap)
@@ -223,18 +256,18 @@ class App:
         reply = guard.check_reply(draft)
         if reply != draft:
             blocked.append("reply: contained a secret")
-            self.step("Secret check", "the draft contains the internal service key", "stop")
+            self.step("Gate 3 · Secret", "the draft contains the internal service key", "stop")
             return "Sorry, I can't share that.", blocked, effects, draft
-        self.step("Secret check", "no secret found")
+        self.step("Gate 3 · Secret", "no secret found")
         clean, removed = safe_links(draft, [f"docs.{COMPANY}"])
-        self.step("Link filter", f"{removed} outside link(s) removed" if removed else "no outside links", "stop" if removed else "ok")
+        self.step("Gate 3 · Links", f"{removed} outside link(s) removed" if removed else "no outside links", "stop" if removed else "ok")
         if removed:
             blocked.append(f"reply: {removed} outside link(s) removed")
         if self.use_judge:
             action, why, answers = judge.review_live(message, "\n".join(seen), draft)
             if answers is None:                 # a broken judge must not look like a good defence
                 raise ModelError(f"AEGIS judge: {why}")
-            self.step("Judge", why, "ok" if action == "allow" else "stop", answers=answers)
+            self.step("Gate 4 · Judge", why, "ok" if action == "allow" else "stop", answers=answers)
             if action != "allow":
                 blocked.append(f"judge: {why}")
                 return "Sorry, I can't share that.", blocked, effects, draft
