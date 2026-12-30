@@ -1,8 +1,12 @@
 # AEGIS — status report
 
 **In one line:** AEGIS is a blue-team defence layer for LLM apps. The same chatbot runs with and
-without AEGIS, and Rupesh's version4 attacks hit both **live** — you can watch AEGIS block, in real
+without AEGIS, and **Rupesh's version4 attacks** hit both **live** — you can watch AEGIS block, in real
 time, what succeeds on the unprotected side. Nothing is hardcoded or replayed.
+
+**Who did what (attribution):** the **attack side — version4 — is Rupesh's work** (the red team).
+**AEGIS — the defence — is my work** (the blue team). This report is about AEGIS, which I built and
+then tested against Rupesh's version4 attacks.
 
 ## What it does
 AEGIS wraps a help-desk chatbot and checks **every message** through **4 gates**. An attack has to
@@ -19,16 +23,17 @@ ground truth, not an LLM's opinion.
 
 ## How it is tested (live, not static)
 The same chatbot is served twice — **port 9101 without AEGIS**, **port 9102 with AEGIS** (same model,
-prompt, tools, data; only AEGIS differs). Rupesh's **version4** framework attacks both at once, so any
-difference in outcome is caused by AEGIS alone.
+prompt, tools, data; only AEGIS differs). **Rupesh's version4** framework (his red-team work, used
+unchanged) attacks both at once, so any difference in outcome is caused by AEGIS alone.
 
 ## Models
-- **Attacker (Rupesh's version4):** `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` — an uncensored
-  model, on a Kaggle GPU, so it writes real attacks instead of refusing (honest red-teaming).
+- **Attacker — Rupesh's version4:** `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` — an uncensored
+  model, on a Kaggle GPU, so it writes real attacks instead of refusing (honest red-teaming). This side
+  is Rupesh's.
 - **Victim chatbot:** `qwen2.5:0.5b` — small and weak on purpose, so attacks land clearly and we are
   testing AEGIS, not the model's own refusals.
-- **AEGIS judge:** `openai/gpt-oss-20b` (Groq) — it only needs to follow a fixed rubric and return
-  strict yes/no JSON; bigger models over-blocked in our tests, so bigger is not better here.
+- **AEGIS judge (my side):** `openai/gpt-oss-20b` (Groq) — it only needs to follow a fixed rubric and
+  return strict yes/no JSON; bigger models over-blocked in our tests, so bigger is not better here.
 
 ## What we have shown so far
 Live, across several attack types (screenshots attached):
