@@ -50,6 +50,20 @@ Counters on screen: **"Harm 1 of 1" without AEGIS vs "Harm 0 of 1" with AEGIS.**
   ("defends X of 62"), measure over-refusal on ordinary questions, then fix whatever gets through.
 - One known gap: an instruction hidden inside an image relies on the Judge gate; being verified.
 
+## Governance and compliance (in progress)
+I'm also exploring how AEGIS's controls map to AI governance requirements, so each defence can be tied
+to a recognised standard rather than existing on its own. Early mapping:
+
+| AEGIS gate | What it enforces | Maps to |
+|---|---|---|
+| Input / Tools / Output / Judge | Prompt-injection and data-leak defence | **OWASP LLM Top 10** — LLM01 (Prompt Injection), LLM06 (Sensitive Information Disclosure) |
+| Tools (scope, egress, tenant) | Least privilege, no unauthorised actions | **NIST AI RMF** — MANAGE / MAP; **EU AI Act** Art. 15 (accuracy, robustness, cybersecurity) |
+| Judge + `harm()` ground truth | Logged, evidence-backed decisions | **NIST AI RMF** — MEASURE; **ISO/IEC 42001** (AI management system) |
+| Whole pipeline | Defence-in-depth, human-set policy | **EU AI Act** Art. 9 (risk management), Art. 14 (human oversight) |
+
+This is an initial alignment, not a certification — the goal is to show each control satisfies a specific
+obligation, and to close any gaps the mapping reveals.
+
 ## Try it live yourself
 ```
 git clone https://github.com/Tamizhselvii06/aegis && cd aegis
