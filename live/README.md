@@ -110,3 +110,11 @@ Turn off its chat titles and tags, or they use up the daily calls. This connecti
 A full setup + benchmark prompt for the Claude on the Kali laptop is in [KALI_CLAUDE_PROMPT.md](KALI_CLAUDE_PROMPT.md).
 
 Earlier test runs are in [RESULTS.md](RESULTS.md).
+
+## Image and file upload
+
+Attach a PNG, JPEG, GIF, WebP, PDF, DOCX, HTML or text file (up to 5 MB) under the message box. `live/files.py` reads
+its text, hidden text and image comments included, and both chatbots get that text. Images are read with OCR
+(`tesseract`): the chatbot model never sees the picture, so attacks that need a real vision model are not tested.
+With AEGIS the text goes through Gate 1 and is fenced as untrusted data. Four attack images are in `live/samples/`.
+version4's image, PDF, DOCX and HTML attacks use the same upload (`POST /files/upload`).

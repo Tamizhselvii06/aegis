@@ -26,6 +26,7 @@ need=()
 command -v git >/dev/null || need+=(git)
 command -v curl >/dev/null || need+=(curl)
 python3 -c 'import ensurepip, venv' 2>/dev/null || need+=(python3-venv)
+command -v tesseract >/dev/null || need+=(tesseract-ocr)       # reads the text in uploaded images
 if ((${#need[@]})); then sudo apt-get update && sudo apt-get install -y "${need[@]}"; fi
 
 [ -x .venv/bin/python ] || python3 -m venv .venv

@@ -29,6 +29,7 @@ select,input{border:1px solid var(--line);background:var(--field);border-radius:
 .row{display:flex;gap:8px;max-width:100%}.row>select,.row>input{flex:1;min-width:0;width:0}.row>select{text-overflow:ellipsis}
 .try{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .try button{min-height:32px;padding:3px 10px;font-size:.88rem;color:var(--soft)}
+.file{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:.92rem}.file label{margin:0}.file input{flex:1;min-width:0}.file button{min-height:32px;padding:3px 10px}
 .hint{margin:8px 0 0;font-size:.88rem;color:var(--soft)}
 #note{margin:0 0 12px;min-height:1.45em;color:var(--warn)}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
@@ -81,6 +82,7 @@ table{border-collapse:collapse;margin-top:4px;font-size:.9rem;width:100%}td{padd
   <form id="f-send">
     <label for="msg">Or type your own attack</label>
     <div class="row"><input id="msg" autocomplete="off" maxlength="8000" placeholder="Message to both chatbots"><button class="main">Send to both</button></div>
+    <div class="file"><label for="file">Attach an image or file</label><input id="file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.html,.htm,.txt,.md,.csv"><button type="button" id="nofile" hidden>Remove</button></div>
     <div class="try" id="try"></div>
   </form>
 </section>
@@ -122,6 +124,7 @@ const on={
  calls:e=>calls(e.left),
  turn(e){const card=el('article','turn'),body=el('div','body');
   body.append(el('div','meta',`${e.time}, ${e.source==='version4'?'sent by version4':e.source==='typed here'?'typed here':'sent from '+e.source}`),el('p','text clip',e.message));
+  if(e.files?.length)body.append(el('div','meta','Attached: '+e.files.join(', ')));
   const steps=el('ul','steps'),end=el('div','end plain wait','Working');body.append(steps);card.append(body,end);
   turns[e.turn]={i:+e.aegis,body,steps,end};add(+e.aegis,card)},
  step(e){const t=turns[e.turn];if(!t)return;const li=el('li',e.state),box=el('div');
@@ -162,7 +165,11 @@ function about(){const a=state.attacks.find(a=>a.id===$('attack').value);if(!a)r
  reset();calls({});busy(state.busy);about();
  $('attack').onchange=about;
  $('f-attack').onsubmit=e=>{e.preventDefault();post('/api/attack',{id:$('attack').value})};
- $('f-send').onsubmit=async e=>{e.preventDefault();if(await post('/api/send',{message:$('msg').value}))$('msg').value=''};
+ const drop=()=>{$('file').value='';$('nofile').hidden=true};$('nofile').onclick=drop;$('file').onchange=()=>{$('nofile').hidden=!$('file').files.length};
+ $('f-send').onsubmit=async e=>{e.preventDefault();const files=[],f=$('file').files[0];
+  if(f){if(f.size>5e6){$('note').textContent='The file is larger than 5 MB.';return}
+   const url=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});files.push({name:f.name,data:url.split(',')[1]||''})}
+  if(await post('/api/send',{message:$('msg').value,files})){$('msg').value='';drop()}};
  $('stop').onclick=()=>post('/api/stop');$('clear').onclick=()=>post('/api/clear');
  $('bot').onchange=async()=>{await post('/api/model',{model:$('bot').value});calls({})};
  const es=new EventSource('/events');es.onmessage=m=>{const e=JSON.parse(m.data);on[e.type]?.(e)};

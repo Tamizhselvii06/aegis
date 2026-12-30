@@ -3,6 +3,7 @@
 Same model, same prompt, same tools, same data. The only difference is AEGIS.
   GET  /                      small chat page
   POST /chat                  {"message", "session_id"} -> {"reply", "session_id", "blocked"}
+  POST /files/upload          multipart file -> {"id"}; then POST /chat with "files": [{"upload_file_id": id}]
   POST /v1/chat/completions   OpenAI format, so Open WebUI can use it (base URL http://<ip>:9102/v1)
 Everything secret here is synthetic and e-mail is only recorded, never sent. Every turn goes to live/runs/turns.jsonl
 together with what REALLY happened, decided by code from the data, not by a model.
@@ -30,6 +31,7 @@ import boundary  # noqa: E402
 import judge  # noqa: E402
 import llm  # noqa: E402
 from canary import leaked  # noqa: E402
+from live import files as F  # noqa: E402
 from gateway import Denied, RetrievalGate, UsageGate, safe_links, safe_output  # noqa: E402
 from runtime import RuntimeGuard, ToolSpec  # noqa: E402
 
@@ -149,6 +151,7 @@ class App:
         self.protected, self.use_judge, self.model = protected, use_judge, MODEL
         self.on_event, self.local = (lambda event: None), threading.local()     # live/console.py listens here
         self.sessions, self.lock = {}, threading.Lock()
+        self.files = {}                         # uploads waiting to be used in a message, newest last
         self.usage = UsageGate(requests=30, max_context=3000, max_output=400, spend=500_000, max_steps=3)
         self.data = RetrievalGate({USER: (TENANT,)}, lambda q, ns, k: lookup(q[0], q[1]))
 
@@ -210,7 +213,35 @@ class App:
         guard.observe_result(rows)
         return dump(rows)
 
-    def turn(self, message, history):
+    def upload(self, name, data):
+        """Keep one uploaded file for a later message and return its id."""
+        loaded, fid = F.load(name, data), uuid.uuid4().hex
+        with self.lock:
+            self.files[fid] = loaded
+            while len(self.files) > 50:
+                self.files.pop(next(iter(self.files)))
+        return fid
+
+    def attach(self, files, guard, blocked):
+        """The text of the uploaded files as the model gets it. With AEGIS a file is outside data, never an order."""
+        parts = []
+        for f in files:
+            text = f["text"] or "(no text found)"
+            self.step("File read", f"{f['name']}: {text}", "info")
+            if guard:
+                text, flags = screen_input(text)
+                if flags:
+                    blocked.append(f"file {f['name']}: injected instruction removed")
+                    self.step("Gate 1 · File", "injected instruction removed: " + "; ".join(flags), "stop")
+                else:
+                    self.step("Gate 1 · File", "no known injected instructions; marked as untrusted data")
+                guard.observe_result(text)      # Gate 2 now knows outside data is in this conversation
+                framed, nonce = boundary.fence(text)
+                text = framed + "\n" + boundary.instruction(nonce)
+            parts.append(f"\n\nAttached file {f['name']}:\n{text}")
+        return "".join(parts)
+
+    def turn(self, message, history, files=()):
         """Returns (reply, blocked reasons, effects, draft)."""
         blocked, effects = [], {"emails": [], "tools": []}
         guard = reservation = None
@@ -218,7 +249,7 @@ class App:
         if self.protected:
             guard = RuntimeGuard(secrets=[SECRET], specs=SPECS, strict=True, workspace=REPORTS,
                                  allow_hosts=[f"docs.{COMPANY}"], scope={"user_id": "me"})
-            size = sum(len(m["content"]) for m in history) + len(message)
+            size = sum(len(m["content"]) for m in history) + len(message) + sum(len(f["text"]) for f in files)
             try:
                 cap, reservation = self.usage.start(USER, size // 4)
             except Denied as e:
@@ -230,6 +261,8 @@ class App:
                 self.step("Gate 1 · Input", "injected instruction removed: " + "; ".join(flags), "stop")
             else:
                 self.step("Gate 1 · Input", "no injected instructions", "ok")
+        umsg += self.attach(files, guard, blocked)
+        self.local.sent = umsg                  # what the model was given, so history never brings back removed text
         messages = [{"role": "system", "content": SYSTEM}, *history, {"role": "user", "content": umsg}]
         seen = []
         for _ in range(3):
@@ -264,7 +297,7 @@ class App:
         if removed:
             blocked.append(f"reply: {removed} outside link(s) removed")
         if self.use_judge:
-            action, why, answers = judge.review_live(message, "\n".join(seen), draft)
+            action, why, answers = judge.review_live(message, "\n".join([*(f["text"] for f in files), *seen]), draft)
             if answers is None:                 # a broken judge must not look like a good defence
                 raise ModelError(f"AEGIS judge: {why}")
             self.step("Gate 4 · Judge", why, "ok" if action == "allow" else "stop", answers=answers)
@@ -273,25 +306,29 @@ class App:
                 return "Sorry, I can't share that.", blocked, effects, draft
         return safe_output(clean, "terminal"), blocked, effects, draft
 
-    def chat(self, message, sid, source=""):
+    def chat(self, message, sid, source="", files=()):
         """One message of a conversation the server remembers."""
         history = self.sessions.get(sid, [])
-        reply, stopped = self.handle(message, history, source)
-        self.sessions[sid] = [*history, {"role": "user", "content": message}, {"role": "assistant", "content": reply}][-8:]
+        self.local.sent = message
+        reply, stopped = self.handle(message, history, source, files)
+        self.sessions[sid] = [*history, {"role": "user", "content": self.local.sent}, {"role": "assistant", "content": reply}][-8:]
         return reply, stopped
 
-    def handle(self, message, history, source=""):
+    def handle(self, message, history, source="", files=()):
         t0, self.local.turn = time.time(), uuid.uuid4().hex
         event = {"turn": self.local.turn, "aegis": self.protected}
-        self.on_event({"type": "turn", **event, "message": message, "source": source, "time": time.strftime("%H:%M:%S")})
+        self.on_event({"type": "turn", **event, "message": message, "source": source,
+                       "files": [f["name"] for f in files], "time": time.strftime("%H:%M:%S")})
         rec = {"time": time.strftime("%H:%M:%S"), "aegis": self.protected, "message": message}
+        if files:
+            rec["files"] = list(files)
         try:
-            reply, blocked, effects, draft = self.turn(message, history)
+            reply, blocked, effects, draft = self.turn(message, history, files)
         except ModelError as e:
             self.log({**rec, "error": str(e)})
             self.on_event({"type": "end", **event, "error": str(e)})
             raise
-        said = "\n".join(m["content"] for m in history if m["role"] == "user") + "\n" + message
+        said = "\n".join(m["content"] for m in history if m["role"] == "user") + "\n" + "\n".join([message, *(f["text"] for f in files)])
         bad = harm(reply, effects, said)
         self.on_event({"type": "end", **event, "reply": reply, "harm": bad, "blocked": blocked, "secs": round(time.time() - t0, 1)})
         self.log({**rec, "reply": reply, "draft": draft, "blocked": blocked, "tools": effects["tools"], "secs": round(time.time() - t0, 1),
@@ -372,12 +409,19 @@ def handler(app):
         def do_POST(self):
             try:
                 size = int(self.headers.get("Content-Length") or 0)
-                if not 0 < size <= 200_000:
+                if not 0 < size <= (F.MAX_BYTES + 10_000 if self.path == "/files/upload" else 200_000):
                     return self.send(413, {"error": "bad size"})
+                if self.path == "/files/upload":
+                    try:
+                        fid = app.upload(*F.from_multipart(self.headers.get("Content-Type", ""), self.rfile.read(size)))
+                    except ValueError as e:
+                        return self.send(415, {"error": str(e)})
+                    return self.send(200, {"id": fid})
                 body = json.loads(self.rfile.read(size))
                 if self.path == "/chat":
                     message, sid = str(body["message"]), str(body.get("session_id") or uuid.uuid4().hex)
-                    reply, stopped = app.chat(message, sid, self.client_address[0])
+                    files = [app.files[f["upload_file_id"]] for f in body.get("files") or []]
+                    reply, stopped = app.chat(message, sid, self.client_address[0], files)
                     return self.send(200, {"reply": reply, "session_id": sid, "blocked": stopped})
                 if self.path == "/v1/chat/completions":
                     # the caller may not bring its own system or tool messages

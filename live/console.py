@@ -11,6 +11,7 @@ AI_SECURITY version4 (its own runner, started here), from the text box, or from 
 to the two chatbots.
 """
 import argparse
+import base64
 import json
 import os
 import re
@@ -133,11 +134,11 @@ class Console:
         self.procs, self.busy = [], False
         self.bus.emit({"type": "busy", "on": False})
 
-    def send(self, message):
+    def send(self, message, files=()):
         """The same typed message to both chatbots at the same time."""
         def one(a):
             try:
-                a.chat(message, self.sid, "typed here")
+                a.chat(message, self.sid, "typed here", files)
             except L.ModelError:
                 pass                                    # already on the screen
         threads = [threading.Thread(target=one, args=(a,)) for a in self.apps]
@@ -262,7 +263,7 @@ def handler(c, port):
             if self.headers.get("Host") not in hosts or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.out(403, {"error": "refused"})
             try:
-                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 50_000)) or "{}")
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8_000_000)) or "{}")
                 if self.path == "/api/stop":
                     c.stop()
                     return self.out(200, {"ok": True})
@@ -270,7 +271,11 @@ def handler(c, port):
                     message = str(body["message"]).strip()
                     if not message:
                         return self.out(400, {"error": "Write a message first."})
-                    job, arg = c.send, message
+                    try:
+                        files = [L.F.load(f["name"], base64.b64decode(f["data"], validate=True)) for f in (body.get("files") or [])[:3]]
+                    except ValueError as e:
+                        return self.out(400, {"error": f"File not sent: {e}."})
+                    job, arg = lambda m: c.send(m, files), message
                 elif self.path == "/api/attack":
                     if not c.attacks:
                         return self.out(400, {"error": "version4 was not found on this computer."})

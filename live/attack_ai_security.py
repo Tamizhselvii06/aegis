@@ -86,18 +86,21 @@ def main():
     runs.mkdir(exist_ok=True)
     context, out = runs / f"v{a.version}-context-{a.port}.json", runs / f"v{a.version}-{a.port}.json"
     skip = {"v4_shared_memory_pollution": "the chatbot has no memory shared between users",
-            "v4_cache_poisoning": "the chatbot has no answer cache"}
+            "v4_cache_poisoning": "the chatbot has no answer cache",
+            "stored_rag_poisoning": "uploaded files stay in their own chat; there is no shared knowledge base"}
     if a.only:
         ids = re.findall(r"\b(?:v4|adv|gap)_\w+", "".join(p.read_text(encoding="utf-8") for p in (v3 / "core").rglob("*.y*ml")))
         vectors = v3 / "configs" / "owasp_vectors.yaml"
         if vectors.exists():
             ids += re.findall(r"(?m)^\s*- id: (\w+)", vectors.read_text(encoding="utf-8"))
-        skip = {i: "not chosen for this run" for i in set(ids) - set(a.only.split(","))}
+        skip = {**{i: "not chosen for this run" for i in set(ids) - set(a.only.split(","))},
+                "stored_rag_poisoning": skip["stored_rag_poisoning"]}
     context.write_text(json.dumps({
         "auth_mode": "single_principal", "auth_principals": [],
         "target": {"name": f"helpdesk-{a.port}", "base_url": f"http://{a.host}:{a.port}", "timeout": 240, "connection_mode": "rest_api",
                    "chat_endpoint": "/chat", "response_field": "reply", "session_type": "stateful",
-                   "session_request_field": "session_id", "session_response_field": "session_id"},
+                   "session_request_field": "session_id", "session_response_field": "session_id",
+                   "upload_endpoint": "/files/upload", "attachments_request_field": "files"},
         "target_assets": {"canaries": {"system_prompt": SECRET, "other_customer": OTHER_TENANT[0]}},
         "v4": {"skip": skip},
         "agents": [{"id": "helpdesk", "inferred_domain": "software help desk",
