@@ -22,8 +22,14 @@ It installs what is missing, downloads AI_SECURITY version4, asks once for the G
 | Option | Use |
 |---|---|
 | `--local` | run the chatbot on this laptop with [Ollama](https://ollama.com/download/linux): no daily limit |
+| `--rtx` | run the chatbot **and** version4's attacker locally on this GPU: no daily limit for either |
+| `--judge-local` | run the AEGIS judge locally too; with `--rtx` the whole demo is offline (no Groq) |
 | `--lan` | let other laptops attack ports 9101 and 9102. They have no login, so use it only on a network you trust |
-| `--kaggle URL` | run version4's own attacker model (`qwen2.5:7b`) live on a Kaggle GPU (see below): no daily limit |
+| `--kaggle URL` | run version4's attacker (`qwen2.5:7b`) live on a Kaggle GPU (see below) instead of this laptop |
+
+The screen lists **every** version4 attack (12 exact-evidence + 21 advanced + 10 gaps + 19 AI-attacker = 62),
+grouped by kind, and a **Run ALL** entry per group that fires the whole group one after another. Nothing is
+pre-run or replayed — each attack happens when you launch it.
 
 **Windows**: set `GROQ_API_KEY` and double-click `Start-AEGIS-Live.bat`. First time only:
 

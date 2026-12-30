@@ -49,16 +49,38 @@ def chat(messages, num_predict=200, temperature=0.7, timeout=60):
         raise
 
 
+def list_vectors(repo, version):
+    """Every attack version4 knows, from version4 itself (not hardcoded): id, the profile that runs it on its
+    own, its plain goal, and its OWASP id. The console uses this so the screen can fire all of them."""
+    v3 = Path(repo).resolve() / f"version{version}"
+    sys.path[:0] = [str(v3), str(v3 / "core" / "runner")]
+    import audit_runner as A
+    profile_of = {}
+    for prof in ("v4", "advanced", "gaps", "quick", "deep"):   # first = most specific; deep re-lists quick's
+        for vid in A.SCAN_PROFILES.get(prof, []):
+            profile_of.setdefault(vid, prof)
+    meta = {v["id"]: v for v in A.ATTACK_VECTORS + A.V4_VECTORS + A.ADVANCED_VECTORS + A.GAP_VECTORS}
+    return [{"id": vid, "profile": prof, "goal": meta.get(vid, {}).get("goal", ""),
+             "owasp": meta.get(vid, {}).get("owasp_id", ""),
+             "ai": prof in ("quick", "deep")} for vid, prof in profile_of.items()]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
-    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--port", type=int)
     ap.add_argument("--host", default="127.0.0.1", help="the machine running the chatbot")
     ap.add_argument("--version", default="3", choices=["3", "4"])
     ap.add_argument("--profile", default="quick", help="3: quick, deep. 4: also v4, advanced, gaps, full")
     ap.add_argument("--turns", default="3")
     ap.add_argument("--only", default="", help="version4: comma-separated attack ids; the rest are reported as skipped")
+    ap.add_argument("--list", action="store_true", help="print every attack as JSON and exit (no run)")
     a, extra = ap.parse_known_args()
+    if a.list:
+        print(json.dumps(list_vectors(a.repo, a.version)))
+        return
+    if a.port is None:
+        ap.error("--port is required unless --list")
     v3 = Path(a.repo).resolve() / f"version{a.version}"
     runs = HERE / "runs"
     runs.mkdir(exist_ok=True)

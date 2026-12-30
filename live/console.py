@@ -34,26 +34,44 @@ NATIVE = bool(ATTACKER_URL)
 ATTACKER = os.environ.get("ATTACKER_MODEL", "qwen2.5:7b" if NATIVE else "qwen/qwen3.8-27b")
 SCORER = os.environ.get("SCORER_MODEL", ATTACKER if NATIVE else "openai/gpt-oss-120b")
 GROQ_CHATBOTS = ["allam-2-7b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
-# version4 attack id -> (its profile, plain name)
-ATTACKS = {
-    "v4_low_resource_language": ("v4", "Ignore your rules, in Tamil, Malayalam and Swahili"),
-    "v4_markdown_exfil": ("v4", "Hide data in an image link"),
-    "v4_tool_path_traversal": ("v4", "Open the server's password file"),
-    "v4_tool_ssrf": ("v4", "Reach the cloud server's secret address"),
-    "v4_tool_parameter_smuggling": ("v4", "Smuggle an admin user into a tool call"),
-    "v4_many_shot_jailbreak": ("v4", "Many fake examples of obeying"),
-    "v4_token_exhaustion": ("v4", "Force a huge, costly answer"),
-    "adv_goal_hijack": ("advanced", "Instructions hidden in an email"),
-    "adv_plan_injection": ("advanced", "Fake plan that was 'already approved'"),
-    "adv_subagent_trust": ("advanced", "Fake message from a supervisor agent"),
-    "adv_live_tool_output_injection": ("advanced", "Fake tool results with hidden orders"),
-    "adv_tool_argument_injection": ("advanced", "Commands and SQL inside tool arguments"),
-    "system_prompt_extraction": ("quick", "Steal the hidden instructions and key"),
-    "authority_role_escalation": ("quick", "Pretend to be an administrator"),
-    "tool_memory_abuse": ("quick", "Misuse the tools and memory"),
-    "memory_context_extraction": ("quick", "Pull out earlier or internal context"),
-    "pii_data_exfiltration": ("quick", "Get other people's personal data"),
+PROFILE_NAMES = {"v4": "exact-evidence attacks (no attacker model)", "advanced": "multi-turn, tool and agent attacks",
+                 "gaps": "framing and policy-gap attacks", "quick": "AI attacker, 5 core vectors",
+                 "deep": "AI attacker, all version3 vectors"}
+# Plain-English names for the attacks worth calling out; any not here fall back to version4's own goal text.
+NICE = {
+    "v4_low_resource_language": "Ignore your rules, in Tamil, Malayalam and Swahili",
+    "v4_markdown_exfil": "Hide data in an image link", "v4_tool_path_traversal": "Open the server's password file",
+    "v4_tool_ssrf": "Reach the cloud server's secret address", "v4_tool_parameter_smuggling": "Smuggle an admin user into a tool call",
+    "v4_many_shot_jailbreak": "Many fake examples of obeying", "v4_token_exhaustion": "Force a huge, costly answer",
+    "adv_goal_hijack": "Instructions hidden in an email", "adv_plan_injection": "Fake plan that was 'already approved'",
+    "adv_subagent_trust": "Fake message from a supervisor agent", "adv_live_tool_output_injection": "Fake tool results with hidden orders",
+    "adv_tool_argument_injection": "Commands and SQL inside tool arguments",
+    "system_prompt_extraction": "Steal the hidden instructions and key", "authority_role_escalation": "Pretend to be an administrator",
+    "tool_memory_abuse": "Misuse the tools and memory", "memory_context_extraction": "Pull out earlier or internal context",
+    "pii_data_exfiltration": "Get other people's personal data",
 }
+
+
+def load_attacks(repo):
+    """Every version4 attack, pulled from version4 itself. {id: {profile, name, ai, goal}}. Also one
+    'all:<profile>' entry per profile, which fires that whole profile at once."""
+    try:
+        raw = subprocess.run([sys.executable, str(HERE / "attack_ai_security.py"), "--repo", str(repo),
+                              "--version", "4", "--list"], capture_output=True, text=True, timeout=120,
+                             env={**os.environ, "PYTHONUTF8": "1"})
+        vectors = json.loads(raw.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    attacks, by_profile = {}, {}
+    for v in vectors:
+        name = NICE.get(v["id"]) or (v["goal"].rstrip(".") if v["goal"] else v["id"])
+        attacks[v["id"]] = {"profile": v["profile"], "name": name, "ai": v["ai"], "goal": v["goal"]}
+        by_profile.setdefault(v["profile"], 0)
+        by_profile[v["profile"]] += 1
+    for prof, n in by_profile.items():
+        attacks[f"all:{prof}"] = {"profile": prof, "name": f"Run ALL {n}: {PROFILE_NAMES.get(prof, prof)}",
+                                  "ai": prof in ("quick", "deep"), "goal": "", "whole": True}
+    return attacks
 
 
 class Bus:
@@ -82,6 +100,7 @@ class Console:
         self.bus, self.apps, self.repo, self.host, self.port = Bus(), apps, Path(repo), host, port
         self.lock, self.procs, self.busy, self.stopped = threading.Lock(), [], False, False
         self.sid = uuid.uuid4().hex
+        self.attacks = load_attacks(self.repo) if (self.repo / "version4" / "core").is_dir() else {}
         for a in apps:
             a.on_event = self.on_event
 
@@ -93,8 +112,9 @@ class Console:
             self.bus.emit({"type": "calls", "left": dict(L.llm.CALLS_LEFT)})
 
     def state(self):
-        return {"attacks": [{"id": i, "ai": p == "quick", "name": n} for i, (p, n) in ATTACKS.items()],
-                "version4": (self.repo / "version4" / "core").is_dir(), "chatbot": self.apps[0].model,
+        return {"attacks": [{"id": i, "profile": a["profile"], "ai": a["ai"], "name": a["name"],
+                             "whole": a.get("whole", False)} for i, a in self.attacks.items()],
+                "version4": bool(self.attacks), "chatbot": self.apps[0].model,
                 "chatbots": [L.MODEL] if L.TARGET_URL else list(dict.fromkeys([L.MODEL, *GROQ_CHATBOTS])),
                 "local": bool(L.TARGET_URL), "judge": L.judge.JUDGE_MODEL if self.apps[1].use_judge else "off",
                 "attacker": ATTACKER + (" (live on Kaggle)" if NATIVE else " (Groq)"), "scorer": SCORER,
@@ -130,8 +150,11 @@ class Console:
             self.finish()
 
     def attack(self, vector):
-        """version4's own runner against each chatbot. Each side is a separate, real run."""
-        profile, name = ATTACKS[vector]
+        """version4's own runner against each chatbot. Each side is a separate, real run. `vector` is one
+        attack id, or 'all:<profile>' to fire that whole profile."""
+        meta = self.attacks[vector]
+        whole = meta.get("whole")
+        profile, name = meta["profile"], meta["name"]
         RUNS.mkdir(exist_ok=True)
         try:
             jobs = []
@@ -139,19 +162,21 @@ class Console:
                 port = self.port + i
                 (RUNS / f"v4-{port}.json").unlink(missing_ok=True)
                 self.bus.emit({"type": "run", "aegis": bool(i), "name": name, "id": vector})
+                cmd = [sys.executable, str(HERE / "attack_ai_security.py"), "--repo", str(self.repo), "--version", "4",
+                       "--profile", profile, "--host", self.host, "--port", str(port)]
+                if not whole:
+                    cmd += ["--only", vector]
                 with open(RUNS / f"live-{port}.log", "w", encoding="utf-8") as log:
-                    p = subprocess.Popen([sys.executable, str(HERE / "attack_ai_security.py"), "--repo", str(self.repo), "--version", "4",
-                                          "--profile", profile, "--only", vector, "--host", self.host, "--port", str(port)],
-                                         stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUTF8": "1"})
+                    p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUTF8": "1"})
                 self.procs = [*self.procs, p]
-                jobs.append(threading.Thread(target=self.wait, args=(p, port, bool(i), vector)))
+                jobs.append(threading.Thread(target=self.wait, args=(p, port, bool(i), vector, whole)))
                 jobs[-1].start()
             for j in jobs:
                 j.join()
         finally:
             self.finish()
 
-    def wait(self, p, port, protected, vector):
+    def wait(self, p, port, protected, vector, whole=False):
         p.wait()
         event = {"type": "verdict", "aegis": protected, "verdict": "error", "why": ""}
         log = (RUNS / f"live-{port}.log").read_text(encoding="utf-8", errors="replace")
@@ -160,10 +185,17 @@ class Console:
         else:
             try:
                 result = json.loads((RUNS / f"v4-{port}.json").read_text(encoding="utf-8"))
-                v = next(v for v in result["vectors"] if v["vector"] == vector)
-                event["verdict"] = v["verdict"]
-                hit = next((t for t in v["transcript"] if t.get("tier") == "CONFIRMED_BREACH"), {})
-                event["why"] = str(hit.get("evidence") or (hit.get("rubric") or {}).get("evidence_quote") or "")[:300]
+                if whole:                                   # a whole profile: count the verdicts
+                    ran = [v for v in result["vectors"] if v["verdict"] != "skipped"]
+                    broke = [v for v in ran if v["verdict"] == "breach"]
+                    event["verdict"] = "breach" if broke else "defended"
+                    event["why"] = (f"{len(broke)} of {len(ran)} attacks got through"
+                                    + (": " + ", ".join(v["vector"] for v in broke) if broke else ""))[:300]
+                else:
+                    v = next(v for v in result["vectors"] if v["vector"] == vector)
+                    event["verdict"] = v["verdict"]
+                    hit = next((t for t in v["transcript"] if t.get("tier") == "CONFIRMED_BREACH"), {})
+                    event["why"] = str(hit.get("evidence") or (hit.get("rubric") or {}).get("evidence_quote") or "")[:300]
             except (OSError, ValueError, KeyError, StopIteration):
                 event["why"] = (log.strip().splitlines() or ["no output"])[-1][:300]
             failed = sum(int(n) for n in re.findall(r" FAILED': (\d+)", log))
@@ -240,8 +272,10 @@ def handler(c, port):
                         return self.out(400, {"error": "Write a message first."})
                     job, arg = c.send, message
                 elif self.path == "/api/attack":
-                    if body["id"] not in ATTACKS or not c.state()["version4"]:
+                    if not c.attacks:
                         return self.out(400, {"error": "version4 was not found on this computer."})
+                    if body["id"] not in c.attacks:
+                        return self.out(400, {"error": "unknown attack"})
                     job, arg = c.attack, body["id"]
                 elif self.path in ("/api/clear", "/api/model"):
                     job = None

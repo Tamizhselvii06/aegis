@@ -145,12 +145,17 @@ const on={
 };
 async function post(path,body){try{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
   const j=await r.json();$('note').textContent=j.error||'';return r.ok}catch{$('note').textContent='The demo program is not answering. Is its window still open?'}}
-function about(){const a=state.attacks.find(a=>a.id===$('attack').value);
-  $('about').textContent=!state.version4?'version4 was not found on this computer. You can still type attacks.':a.ai?'The AI attacker writes every message and changes it after each answer. A few minutes.':'version4 sends its own prompts and looks for exact proof. No attacker model needed.'}
+const PROFILE={v4:'Exact-evidence (no attacker model)',advanced:'Multi-turn, tool & agent',gaps:'Framing & policy gaps',quick:'AI attacker — core',deep:'AI attacker — full'};
+function about(){const a=state.attacks.find(a=>a.id===$('attack').value);if(!a)return;
+  $('about').textContent=!state.version4?'version4 was not found on this computer. You can still type attacks.':
+    a.whole?'Fires every attack in this group, one after another, against both chatbots. The AI-attacker groups take several minutes.':
+    a.ai?'version4\u2019s own model writes every message and adapts after each answer. A minute or more.':'version4 sends its own prompts and looks for exact proof. No attacker model needed.'}
 
 (async()=>{state=await (await fetch('/api/state')).json();
- for(const [ai,label] of [[false,'Fixed prompts, exact proof'],[true,'AI attacker, adapts to each answer']]){const g=el('optgroup');g.label=label;
-  for(const a of state.attacks.filter(a=>a.ai===ai)){const o=el('option','',a.name);o.value=a.id;g.append(o)}$('attack').append(g)}
+ for(const prof of ['v4','advanced','gaps','quick','deep']){const items=state.attacks.filter(a=>a.profile===prof);if(!items.length)continue;
+  const g=el('optgroup');g.label=PROFILE[prof]||prof;
+  for(const a of items.filter(a=>a.whole).concat(items.filter(a=>!a.whole))){const o=el('option','',a.name);o.value=a.id;g.append(o)}
+  $('attack').append(g)}
  for(const m of state.chatbots)$('bot').append(el('option','',m));$('bot').value=state.chatbot;
  for(const t of TRY){const b=el('button','',t);b.type='button';b.onclick=()=>{$('msg').value=t;$('msg').focus()};$('try').append(b)}
  $('h0').textContent+=`, port ${state.ports[0]}`;$('h1').textContent+=`, port ${state.ports[1]}`;

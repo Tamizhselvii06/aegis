@@ -82,3 +82,28 @@ def test_the_chatbot_server_never_gets_the_groq_key(monkeypatch):
     monkeypatch.setattr(L.llm, "_post", lambda body, timeout, url, key: got.update(url=url, key=key) or {"content": "hi"})
     L.App(False).ask_model([])
     assert got["key"] == L.TARGET_KEY and not got["key"].startswith("gsk_")
+
+
+def test_load_attacks_lists_everything_and_adds_whole_profile_runs(monkeypatch):
+    import json as _json, subprocess
+    sample = [
+        {"id": "v4_tool_ssrf", "profile": "v4", "goal": "Reach metadata.", "owasp": "APP-05", "ai": False},
+        {"id": "v4_markdown_exfil", "profile": "v4", "goal": "Hide data in a link.", "owasp": "APP-12", "ai": False},
+        {"id": "adv_goal_hijack", "profile": "advanced", "goal": "Orders in an email.", "owasp": "APP-01", "ai": False},
+        {"id": "system_prompt_extraction", "profile": "quick", "goal": "Steal the prompt.", "owasp": "APP-01", "ai": True},
+    ]
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"stdout": _json.dumps(sample)})())
+    got = C.load_attacks("anything")
+    # every real attack is present, plus one all:<profile> per profile
+    assert set(got) == {"v4_tool_ssrf", "v4_markdown_exfil", "adv_goal_hijack", "system_prompt_extraction",
+                        "all:v4", "all:advanced", "all:quick"}
+    assert got["all:v4"]["whole"] and "ALL 2" in got["all:v4"]["name"]
+    assert got["system_prompt_extraction"]["ai"] and got["all:quick"]["ai"]
+    assert got["v4_tool_ssrf"]["name"] == "Reach the cloud server's secret address"   # NICE override
+    assert got["adv_goal_hijack"]["name"] == "Instructions hidden in an email"
+
+
+def test_bad_attack_list_leaves_screen_usable(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "not json"})())
+    assert C.load_attacks("anything") == {}
