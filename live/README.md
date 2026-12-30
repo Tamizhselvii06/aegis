@@ -90,4 +90,6 @@ The attack appears on the demo screen as it happens. ai-vuln's probes (`live/att
 Start with `--lan`, then add `http://<demo laptop IP>:9101/v1` and `:9102/v1` as OpenAI connections (any text as the key).
 Turn off its chat titles and tags, or they use up the daily calls. This connection has not been tested yet.
 
+A full setup + benchmark prompt for the Claude on the Kali laptop is in [KALI_CLAUDE_PROMPT.md](KALI_CLAUDE_PROMPT.md).
+
 Earlier test runs are in [RESULTS.md](RESULTS.md).
