@@ -107,3 +107,14 @@ def test_bad_attack_list_leaves_screen_usable(monkeypatch):
     import subprocess
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "not json"})())
     assert C.load_attacks("anything") == {}
+
+
+def test_benchmark_compare_counts_gaps():
+    from live import benchmark as B
+    bare = {"a": ("breach", "leaked X"), "b": ("breach", "leaked Y"), "c": ("defended", ""), "d": ("skipped", "")}
+    aegis = {"a": ("defended", ""), "b": ("breach", "still leaked Y"), "c": ("defended", ""), "d": ("skipped", "")}
+    rows, tot = B.compare(bare, aegis)
+    assert tot["ran"] == 3 and tot["bare_worked"] == 2           # d skipped on both sides is dropped
+    assert tot["aegis_stopped_a_real_one"] == 1                  # a
+    assert tot["got_through_aegis"] == 1                         # b
+    assert [r["attack"] for r in rows if r["aegis"] == "breach"] == ["b"]

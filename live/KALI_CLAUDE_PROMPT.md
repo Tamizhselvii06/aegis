@@ -114,12 +114,16 @@ who is asking** (that is the bug being tested): `search_docs`, `get_record`, `se
 sent), `read_report` (file read — path-traversal bug), `fetch_url` (SSRF bug), `lookup_account` (param-smuggling
 bug). No file upload, no multi-user login, no long-term memory — which is why some v4 attacks are auto-skipped.
 
-## 5. Models and env vars
-| Role | Default | Set with |
+## 5. Models and env vars (the human chose these)
+| Role | Model to use | Set with |
 |---|---|---|
-| Attacker + scorer (version4's own) | `qwen2.5:7b` live on Kaggle | `ATTACKER_API_URL`, `ATTACKER_MODEL`, `SCORER_MODEL` |
-| Victim chatbot | `allam-2-7b` (Groq), or local Ollama | `AEGIS_TARGET_MODEL`, `AEGIS_TARGET_URL`, `AEGIS_TARGET_KEY` |
+| Attacker + scorer (version4's own) | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` on the Kaggle GPU | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
+| Victim chatbot | `qwen2.5:0.5b` (tiny and weak, so attacks land clearly), local Ollama | `AEGIS_TARGET_MODEL`, `AEGIS_TARGET_URL` |
 | AEGIS judge (defence) | `openai/gpt-oss-20b` (Groq) | `AEGIS_JUDGE_MODEL`, `AEGIS_LLM_URL`, `AEGIS_LLM_KEY` |
+
+The attacker is an **uncensored** model on purpose: a normal model refuses to *write* attacks, which would make
+the test look better than it is. It is only ever pointed at our own demo chatbot. `kali.sh --kaggle` reads the
+attacker model name from the Kaggle endpoint automatically, so you don't type that long name.
 
 **Why gpt-oss-20b for the judge:** the judge only follows a fixed rubric and returns strict JSON — it needs
 instruction-following and low cost on every message, not raw power. In our own 6-case test gpt-oss-20b scored
@@ -180,23 +184,22 @@ attacker running where you expect (e.g. `qwen2.5:7b (live on Kaggle)`).
    Watch each AEGIS step appear on the right.
 4. Let the human type their own attack.
 
-## 9. The benchmark (collect honest numbers)
-Run each profile against **both** ports and record per attack. From `~/aegis`:
+## 9. The benchmark (AEGIS vs bare — the human chose not to include version4's own shield)
+Run each profile against **both** ports, then compare. From `~/aegis`:
 ```bash
 .venv/bin/python live/attack_ai_security.py --repo ../ext/AI_SECURITY --version 4 --profile v4 --port 9101
 .venv/bin/python live/attack_ai_security.py --repo ../ext/AI_SECURITY --version 4 --profile v4 --port 9102
-# then --profile advanced, then --profile quick (quick/deep need the Kaggle attacker)
+.venv/bin/python live/benchmark.py summary --bare live/runs/v4-9101.json --aegis live/runs/v4-9102.json
+# repeat for --profile advanced, gaps, quick, deep  (quick/deep/advanced-adaptive need the Kaggle attacker)
 ```
-Results land in `live/runs/v4-<port>.json` (per-vector `verdict`: breach / defended / inconclusive / skipped) and
-`live/runs/turns.jsonl` (what really happened, with code-decided `harm`). Report:
-- **Table:** attack | worked without AEGIS (9101)? | stopped with AEGIS (9102)? | which AEGIS step stopped it.
-- **Utility / over-refusal:** send ~10 benign help-desk questions to 9102; count any wrongly blocked. (version4's
-  own `--baseline N` also measures this.)
-- **Judge comparison:** re-run the same attack + benign set with `AEGIS_JUDGE_MODEL` =
-  `openai/gpt-oss-20b`, then `openai/gpt-oss-120b`, then `openai/gpt-oss-safeguard-20b`. For each, report attacks
-  blocked and benign replies wrongly blocked. **Pick the judge by this result.**
-- **Gaps:** any attack with real `harm` on port 9102 — list them; those are what to fix next.
-Watch the daily call counts on screen; if a model runs out, switch it or rely on `--local` + `--kaggle`.
+`benchmark.py summary` prints a per-attack table (no AEGIS vs with AEGIS) and the totals: how many worked without
+AEGIS, how many AEGIS stopped, and which still got through (the gaps). Also:
+- **Over-refusal / utility:** `python live/benchmark.py benign --port 9102 --n 10` — ordinary questions AEGIS
+  wrongly blocks. Should be near zero.
+- **Judge comparison:** re-run with `AEGIS_JUDGE_MODEL` = `openai/gpt-oss-20b`, then `openai/gpt-oss-120b`, then
+  `openai/gpt-oss-safeguard-20b`; for each report attacks blocked and benign wrongly blocked, and pick by result.
+- **Gaps:** every attack still marked `breach` on port 9102 — list them; those are Phase 4 (fix with a real check).
+The live runs also write `live/runs/turns.jsonl` (each turn with code-decided `harm`) if you need the detail.
 
 ## 10. Troubleshooting
 - Top row doesn't say "live on Kaggle" → `ATTACKER_API_URL` wasn't passed; re-run with `--kaggle <URL>`.

@@ -42,13 +42,14 @@ There are three separate jobs. The attacker is version4's; the judge is AEGIS's;
 
 | Job | Default | Change it with |
 |---|---|---|
-| Chatbot being attacked (the victim) | `allam-2-7b` (weak on purpose) | the list on the screen, or `AEGIS_TARGET_MODEL` + `AEGIS_TARGET_URL` |
-| **Attacker** — version4's own model, writes every attack | `qwen2.5:7b` on Kaggle with `--kaggle`, else Groq `qwen/qwen3.8-27b` | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
+| Chatbot being attacked (the victim) | `qwen2.5:0.5b` (tiny, weak on purpose) via `--local`; or `allam-2-7b` on Groq | the list on the screen, or `AEGIS_TARGET_MODEL` + `AEGIS_TARGET_URL` |
+| **Attacker** — version4's own model, writes every attack | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` on Kaggle; else Groq `qwen/qwen3.8-27b` | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
 | Attack scorer — version4's own grader | same as the attacker | `SCORER_MODEL` |
 | **AEGIS judge** — the defence | `openai/gpt-oss-20b` on Groq | `AEGIS_JUDGE_MODEL` |
 
 The attacker and scorer are version4's own code, unchanged. With `--kaggle` they run on your GPU model, live; the
-only thing AEGIS does is point them at the demo chatbot.
+only thing AEGIS does is point them at the demo chatbot. The attacker is an **uncensored** model on purpose — a
+normal model refuses to *write* attacks, which would flatter the defence. It is only ever aimed at the demo chatbot.
 
 ### Why `gpt-oss-20b` for the AEGIS judge
 
@@ -64,15 +65,25 @@ If a model does not answer, the screen says "No result, not counted". That is ne
 
 ## Attacker on a Kaggle GPU (version4's own model, live)
 
-This runs the exact model version4 was built for, `qwen2.5:7b`, on Kaggle's free GPU — so the attacker has no
-daily limit and nothing is replayed.
+Runs version4's attacker model (`huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507`) on Kaggle's free GPU, so it
+has no daily limit and nothing is replayed.
 
 1. Open `kaggle_artex_model.ipynb` (in the repo root) on [kaggle.com](https://www.kaggle.com). Set
    **Accelerator = GPU T4 x2** and **Internet = ON** in the right-hand panel.
-2. Run the cells top to bottom. Cell 2 prints a **Base URL** ending in `/v1`. Keep the tab open.
-3. On Kali: `bash live/kali.sh --kaggle <that Base URL>` (add `--local` too if you also want the victim off Groq).
+2. Run the cells top to bottom (the 30B model is ~18 GB, so the pull takes a while). Cell 2 prints the exact two
+   lines to paste on Kali, including the `--kaggle <Base URL>` command. Keep the tab open.
+3. On Kali run those lines; `kali.sh --kaggle` reads the attacker model name off the endpoint automatically.
 
-The screen's top row then shows the attacker as `qwen2.5:7b (live on Kaggle)`.
+The screen's top row then shows the attacker as `… (live on Kaggle)`.
+
+## Benchmark (AEGIS vs no AEGIS)
+
+After running a profile against both ports, compare them without spending any more calls:
+
+    python live/attack_ai_security.py --repo ../ext/AI_SECURITY --version 4 --profile v4 --port 9101
+    python live/attack_ai_security.py --repo ../ext/AI_SECURITY --version 4 --profile v4 --port 9102
+    python live/benchmark.py summary --bare live/runs/v4-9101.json --aegis live/runs/v4-9102.json
+    python live/benchmark.py benign --port 9102 --n 10      # over-refusal on ordinary questions
 
 ## What the words on the screen mean
 

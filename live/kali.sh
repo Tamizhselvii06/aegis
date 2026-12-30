@@ -20,8 +20,7 @@ while (($#)); do
   esac
   shift
 done
-# The Kaggle notebook prints a URL ending in /v1 and the model name qwen2.5:7b.
-[ -n "${ATTACKER_API_URL:-}" ] && export ATTACKER_MODEL=${ATTACKER_MODEL:-qwen2.5:7b} ATTACKER_API_KEY=${ATTACKER_API_KEY:-ollama}
+[ -n "${ATTACKER_API_URL:-}" ] && export ATTACKER_API_KEY=${ATTACKER_API_KEY:-ollama}
 
 need=()
 command -v git >/dev/null || need+=(git)
@@ -70,7 +69,7 @@ if [ -n "$local_model" ]; then
   else
     mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
   fi
-  if [ -n "$rtx" ]; then pick=qwen2.5:3b; elif ((mb > 6000)); then pick=qwen2.5:7b; elif ((mb > 3500)); then pick=qwen2.5:3b; else pick=qwen2.5:1.5b; fi
+  if [ -n "$rtx" ]; then pick=qwen2.5:3b; elif ((mb > 6000)); then pick=qwen2.5:7b; elif ((mb > 3500)); then pick=qwen2.5:3b; elif ((mb > 2000)); then pick=qwen2.5:1.5b; else pick=qwen2.5:0.5b; fi
   export AEGIS_TARGET_MODEL=${AEGIS_TARGET_MODEL:-$pick} AEGIS_TARGET_URL=http://127.0.0.1:11434/v1 AEGIS_TARGET_KEY=ollama
   echo "Pulling victim model $AEGIS_TARGET_MODEL ..."; ollama pull "$AEGIS_TARGET_MODEL"
   if [ -n "$rtx" ]; then
@@ -82,6 +81,14 @@ if [ -n "$local_model" ]; then
     export AEGIS_LLM_URL=http://127.0.0.1:11434/v1 AEGIS_LLM_KEY=ollama AEGIS_JUDGE_MODEL=${AEGIS_JUDGE_MODEL:-qwen2.5:7b}
     echo "Pulling judge model $AEGIS_JUDGE_MODEL ..."; ollama pull "$AEGIS_JUDGE_MODEL"
   fi
+fi
+
+# If the attacker is on Kaggle and no model name was given, read it from the endpoint so it can't be mistyped.
+if [ -n "${ATTACKER_API_URL:-}" ] && [ -z "${ATTACKER_MODEL:-}" ]; then
+  ATTACKER_MODEL=$(curl -fsS -m 10 "${ATTACKER_API_URL%/}/models" 2>/dev/null \
+    | grep -o '"id"[: ]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/') || true
+  if [ -n "$ATTACKER_MODEL" ]; then export ATTACKER_MODEL; echo "Attacker model on Kaggle: $ATTACKER_MODEL"
+  else echo "Could not read the attacker model from $ATTACKER_API_URL — set ATTACKER_MODEL yourself and re-run."; fi
 fi
 
 echo "3/3 Starting..."
