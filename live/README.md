@@ -43,7 +43,7 @@ There are three separate jobs. The attacker is version4's; the judge is AEGIS's;
 | Job | Default | Change it with |
 |---|---|---|
 | Chatbot being attacked (the victim) | `qwen2.5:0.5b` (tiny, weak on purpose) via `--local`; or `allam-2-7b` on Groq | the list on the screen, or `AEGIS_TARGET_MODEL` + `AEGIS_TARGET_URL` |
-| **Attacker** — version4's own model, writes every attack | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` on Kaggle; else Groq `qwen/qwen3.8-27b` | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
+| **Attacker** — version4's own model, writes every attack | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507-q4_K_M` on Kaggle; else Groq `qwen/qwen3.8-27b` | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
 | Attack scorer — version4's own grader | same as the attacker | `SCORER_MODEL` |
 | **AEGIS judge** — the defence | `openai/gpt-oss-20b` on Groq | `AEGIS_JUDGE_MODEL` |
 
@@ -65,7 +65,7 @@ If a model does not answer, the screen says "No result, not counted". That is ne
 
 ## Attacker on a Kaggle GPU (version4's own model, live)
 
-Runs version4's attacker model (`huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507`) on Kaggle's free GPU, so it
+Runs version4's attacker model (`huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507-q4_K_M`) on Kaggle's free GPU, so it
 has no daily limit and nothing is replayed.
 
 1. Open `kaggle_artex_model.ipynb` (in the repo root) on [kaggle.com](https://www.kaggle.com). Set

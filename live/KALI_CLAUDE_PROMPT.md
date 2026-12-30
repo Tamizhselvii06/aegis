@@ -135,7 +135,7 @@ bug). No file upload, no multi-user login, no long-term memory — which is why 
 ## 5. Models and env vars (the human chose these)
 | Role | Model to use | Set with |
 |---|---|---|
-| Attacker + scorer (version4's own) | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507` on the Kaggle GPU | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
+| Attacker + scorer (version4's own) | `huihui_ai/qwen3-abliterated:30b-a3b-instruct-2507-q4_K_M` on the Kaggle GPU | `ATTACKER_API_URL`, `ATTACKER_MODEL` |
 | Victim chatbot | `qwen2.5:0.5b` (tiny and weak, so attacks land clearly), local Ollama | `AEGIS_TARGET_MODEL`, `AEGIS_TARGET_URL` |
 | AEGIS judge (defence) | `openai/gpt-oss-20b` (Groq) | `AEGIS_JUDGE_MODEL`, `AEGIS_LLM_URL`, `AEGIS_LLM_KEY` |
 
