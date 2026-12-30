@@ -1,1 +1,0 @@
-"""AEGIS core infrastructure."""
