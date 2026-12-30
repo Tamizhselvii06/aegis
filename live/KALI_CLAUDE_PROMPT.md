@@ -10,6 +10,24 @@ Paste the whole file to Kali Claude, or (after `git pull`) just say: *"Read `liv
 
 You are running a **live demonstration and benchmark**: an attack framework tries to break an AI chatbot, and a
 defensive layer called **AEGIS** tries to stop it — side by side, in real time, with no replayed or faked results.
+This matters to the human personally: it is how they prove this work to their team, so make it solid and honest.
+
+## This is a LIVE demo the human drives — not a static dashboard (read this twice)
+The web screen is **interactive**. It starts **empty** and holds no stored results. The human clicks an attack
+(or types their own) and, at that moment, version4 **actually runs that attack** against the chatbot and every
+step appears as it happens; AEGIS reacts live next to it. There is nothing to pre-compute, pre-run, or replay —
+do not add any "sample results", cached transcripts, or canned numbers. Your job is to get this screen running on
+Kali and let the **human** fire the attacks; you set it up and explain, they drive. If you run an attack yourself,
+it is only to check the wiring, never the deliverable.
+
+## The plan (what we agreed — four phases)
+1. The screen can fire **all 62** of version4's attacks live (built — confirm it works).
+2. Attacker + victim run on the GPU with no daily limit (built — you set it up on Kali/Kaggle).
+3. A **benchmark**: for every attack, did it work without AEGIS and did AEGIS stop it; plus over-refusal on
+   ordinary questions (built — `live/benchmark.py`). AEGIS-vs-bare only; the human chose **not** to also test
+   version4's own shield.
+4. The human runs it live, finds which attacks still get through, and you fix each gap with a **real** check
+   (never a patch that just passes one case), then re-run. Research the attack families afterwards.
 
 ## 0. Authorization and safety (read first, non-negotiable)
 - This is authorized testing of **our own** projects, on **this laptop only**.
@@ -30,7 +48,7 @@ Three independent parts, three different models:
 ```
    ATTACKER (version4, a teammate's framework)        DEFENCE (AEGIS, ours)
    writes real attacks with its own LLM     ─────►    wraps the chatbot and inspects every step
-   model: qwen2.5:7b, live on a Kaggle GPU            judge model: gpt-oss-20b on Groq
+   qwen3-abliterated:30b, live on Kaggle GPU          judge model: gpt-oss-20b on Groq
                          │
                          ▼
              VICTIM: one weak help-desk chatbot, served TWICE
