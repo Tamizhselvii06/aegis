@@ -26,7 +26,7 @@ select,input{border:1px solid var(--line);background:var(--field);border-radius:
 .models select{min-height:34px;padding:3px 8px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
 .panel label{display:block;font-weight:600;margin-bottom:6px}
-.row{display:flex;gap:8px}.row>select,.row>input{flex:1}
+.row{display:flex;gap:8px;max-width:100%}.row>select,.row>input{flex:1;min-width:0;width:0}.row>select{text-overflow:ellipsis}
 .try{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .try button{min-height:32px;padding:3px 10px;font-size:.88rem;color:var(--soft)}
 .hint{margin:8px 0 0;font-size:.88rem;color:var(--soft)}
