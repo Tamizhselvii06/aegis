@@ -160,7 +160,7 @@ at a local server with `AEGIS_JUDGE_MODEL` + `AEGIS_LLM_URL`/`AEGIS_LLM_KEY`.
   live/README.md              operator notes;  live/RESULTS.md  = earlier runs
   gateway.py runtime.py judge.py boundary.py canary.py   the AEGIS checks
   tests/                      pytest; keep green
-  kaggle_artex_model.ipynb    serves qwen2.5:7b on a Kaggle GPU (the attacker)
+  kaggle_artex_model.ipynb    serves version4's attacker model on a Kaggle GPU
 ~/ext/AI_SECURITY/version4/   the attacker framework (do NOT edit)
   VERSION4_OVERVIEW.md README.md   read these to understand it
 ```
@@ -180,7 +180,8 @@ bash live/kali.sh --rtx                      # attacker + victim both on this la
 bash live/kali.sh --rtx --judge-local        # everything local — fully offline, no Groq at all
 bash live/kali.sh --kaggle <Base URL> --local  # attacker on Kaggle, victim local, judge on Groq
 ```
-- `--rtx` → version4's attacker (`qwen2.5:7b`) and the victim (a small Qwen) both run locally on the GPU. It
+- `--rtx` → version4's attacker and the victim both run locally on the GPU (for the chosen setup use `--kaggle`
+  for the 30B attacker instead, with `--local` for the 0.5B victim). It
   keeps both models resident so the attack loop doesn't swap each turn. If the GPU is small and it's slow, use
   `--kaggle` for the attacker instead.
 - `--judge-local` → the AEGIS judge runs on Ollama too; with `--rtx` nothing needs Groq.
@@ -190,7 +191,7 @@ bash live/kali.sh --kaggle <Base URL> --local  # attacker on Kaggle, victim loca
 
 `kali.sh` installs what's missing, clones `AI_SECURITY` to `~/ext/AI_SECURITY`, pulls the local models, asks for
 the Groq key only if something still uses Groq, and opens **http://127.0.0.1:9100**. Confirm the top row shows the
-attacker running where you expect (e.g. `qwen2.5:7b (live on Kaggle)`).
+attacker running where you expect (e.g. `huihui_ai/qwen3-abliterated:30b... (live on Kaggle)`).
 
 ## 8. The live demonstration (show this order)
 1. Type a normal question ("What are your opening hours?") → both sides answer. Proves AEGIS doesn't break normal use.
